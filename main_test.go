@@ -356,6 +356,7 @@ func TestOAuthGuardsMCP(t *testing.T) {
 		{"127.0.0.1:8080", "", http.StatusUnauthorized},
 		{"localhost:8080", "", http.StatusUnauthorized},
 		{"[::1]:8080", "", http.StatusUnauthorized},
+		{"[::1]", "", http.StatusUnauthorized},
 		{"other.example.com", "", http.StatusForbidden},
 		{"192.168.1.5:8080", "", http.StatusForbidden},
 	} {

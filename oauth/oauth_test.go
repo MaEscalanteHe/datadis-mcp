@@ -140,6 +140,9 @@ func (h *harness) startSignIn(p url.Values) string {
 	if csp := w.Header().Get("Content-Security-Policy"); csp != "frame-ancestors 'none'" {
 		h.t.Errorf("Content-Security-Policy = %q", csp)
 	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		h.t.Errorf("sign-in form Cache-Control = %q, want no-store", cc)
+	}
 	return m[1]
 }
 
@@ -184,6 +187,9 @@ func (h *harness) token(form url.Values) (int, map[string]any) {
 	var body map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		h.t.Fatalf("POST /token = %d %s: %v", w.Code, w.Body, err)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		h.t.Errorf("POST /token Cache-Control = %q, want no-store", cc)
 	}
 	return w.Code, body
 }
@@ -259,6 +265,9 @@ func TestWrongVerifier(t *testing.T) {
 	form.Set("code_verifier", "another-made-up-code-verifier-with-more-than-43-chars")
 	status, body := h.token(form)
 	wantError(t, status, body, "invalid_grant")
+	form.Set("code_verifier", testVerifier) // a failed exchange spends the code
+	status, body = h.token(form)
+	wantError(t, status, body, "invalid_grant")
 }
 
 func TestCodeReused(t *testing.T) {
@@ -317,6 +326,16 @@ func TestClientIDInBasicHeader(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("exchange with client_id in a Basic header = %d %s", w.Code, w.Body)
 	}
+
+	form = h.exchangeForm(h.code(h.authParams()))
+	r = httptest.NewRequest("POST", "/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetBasicAuth(url.QueryEscape("https://claude.ai/another-client"), "")
+	w = httptest.NewRecorder()
+	h.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Errorf("a Basic header overrode the client_id of the form: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestRedirectURIs(t *testing.T) {
@@ -369,6 +388,10 @@ func TestClientIDChecks(t *testing.T) {
 		w := h.do("GET", "/authorize?"+p.Encode(), nil)
 		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || formRequest.MatchString(w.Body.String()) {
 			t.Errorf("client_id %q: got %d to %q, want an error page", clientID, w.Code, w.Header().Get("Location"))
+		}
+		// The cut-off JSON would not parse anyway, so look for this check's message.
+		if strings.HasSuffix(clientID, "/huge") && !strings.Contains(w.Body.String(), "64 KB") {
+			t.Errorf("huge document: %s, want the size error", w.Body)
 		}
 	}
 }
@@ -542,6 +565,37 @@ func TestSealedRequest(t *testing.T) {
 		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 			t.Errorf("%s request: got %d to %q, want an error page", name, w.Code, w.Header().Get("Location"))
 		}
+	}
+}
+
+func TestEmptyStateIsLeftOut(t *testing.T) {
+	h := newHarness(t)
+	p := h.authParams()
+	p.Del("state")
+	id := h.startSignIn(p)
+	loc := h.do("POST", "/authorize", url.Values{"request": {id}, "password": {testPassword}}).Header().Get("Location")
+	if strings.Contains(loc, "state=") {
+		t.Errorf("redirect %s carries a state the client never sent", loc)
+	}
+}
+
+func TestSignInBodyLimit(t *testing.T) {
+	h := newHarness(t)
+	id := h.startSignIn(h.authParams())
+	w := h.do("POST", "/authorize", url.Values{"request": {id}, "password": {testPassword}, "padding": {strings.Repeat("x", maxBody)}})
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("sign-in with a body over 64 KB = %d, want 400", w.Code)
+	}
+}
+
+func TestExpiredEntriesArePruned(t *testing.T) {
+	h := newHarness(t)
+	h.tokens()
+	h.code(h.authParams())
+	h.clock = h.clock.Add(refreshTTL)
+	h.refreshWith("made-up-refresh-token")
+	if n := len(h.s.codes) + len(h.s.access) + len(h.s.refresh); n != 0 {
+		t.Errorf("%d expired codes and tokens left in memory", n)
 	}
 }
 
