@@ -44,15 +44,19 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpHandler(client))
 	srv := &http.Server{
-		Addr:    cfg.Addr,
-		Handler: mux,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
 		// Request contexts end with the signal, so open SSE streams close
 		// instead of holding Shutdown until its timeout.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "addr", cfg.Addr, "path", "/mcp")
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("listening", "addr", ln.Addr().String(), "path", "/mcp")
 
 	select {
 	case err := <-errc:

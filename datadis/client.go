@@ -173,12 +173,12 @@ func (c *Client) do(req *http.Request, path string) (int, []byte, error) {
 	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
-		c.log.Error("datadis request failed", "method", req.Method, "path", path, "duration", time.Since(start))
 		// url.Error repeats the full URL, query string included.
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
 			err = uerr.Err
 		}
+		c.log.Error("datadis request failed", "method", req.Method, "path", path, "duration", time.Since(start), "error", err)
 		return 0, nil, fmt.Errorf("datadis: %s %s: %w", req.Method, path, err)
 	}
 	defer resp.Body.Close()
