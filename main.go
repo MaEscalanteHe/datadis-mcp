@@ -53,6 +53,10 @@ func run() error {
 	srv := &http.Server{
 		Handler:           logRequests(log, newHandler(client, cfg.PublicURL, as, log)),
 		ReadHeaderTimeout: 10 * time.Second,
+		// ReadTimeout bounds slow request bodies and leaves long handlers and
+		// SSE responses alone. A WriteTimeout would cut them, so there is none.
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 2 * time.Minute,
 		// Request contexts end with the signal, so open SSE streams close
 		// instead of holding Shutdown until its timeout.
 		BaseContext: func(net.Listener) context.Context { return ctx },
