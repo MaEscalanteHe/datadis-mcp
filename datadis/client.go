@@ -121,6 +121,8 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values, to
 		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	// Without an Accept header Datadis answers 400 ("Parámetro en cabecera requerido").
+	req.Header.Set("Accept", "application/json")
 	return c.do(req, path)
 }
 

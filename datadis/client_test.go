@@ -38,6 +38,10 @@ func newFake(t *testing.T, api http.HandlerFunc) (*fakeDatadis, *Client) {
 	})
 	mux.HandleFunc("GET "+apiPath+"{endpoint}", func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
+		if r.Header.Get("Accept") == "" {
+			http.Error(w, "missing Accept header", http.StatusBadRequest)
+			return
+		}
 		api(w, r)
 	})
 	srv := httptest.NewServer(mux)
