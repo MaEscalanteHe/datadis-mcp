@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/maescalantehe/datadis-mcp/datadis"
+	"github.com/maescalantehe/datadis-mcp/oauth"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -234,11 +239,11 @@ func TestInvalidArgumentsNeverReachDatadis(t *testing.T) {
 
 func TestHTTPClientListsTools(t *testing.T) {
 	_, client := newFake(t)
-	srv := httptest.NewServer(mcpHandler(client))
+	srv := httptest.NewServer(newHandler(client, "", nil, slog.New(slog.DiscardHandler)))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).
-		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL, DisableStandaloneSSE: true}, nil)
+		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,5 +332,134 @@ func TestCurveReadInPartsAsksDatadisOnce(t *testing.T) {
 	}
 	if calls := fake.lastCalls(); len(calls) != 1 {
 		t.Errorf("Datadis got %v, want one call", calls)
+	}
+}
+
+const (
+	publicURL     = "https://mcp.example.com"
+	ownerPassword = "made-up-owner-password"
+)
+
+var discard = slog.New(slog.DiscardHandler)
+
+func TestOAuthGuardsMCP(t *testing.T) {
+	_, client := newFake(t)
+	h := newHandler(client, publicURL, oauth.New(publicURL, ownerPassword, discard), discard)
+	const challenge = `resource_metadata="` + publicURL + `/.well-known/oauth-protected-resource/mcp"`
+	for _, c := range []struct {
+		host, token string
+		want        int
+	}{
+		{"mcp.example.com", "", http.StatusUnauthorized},
+		{"MCP.example.com:443", "", http.StatusUnauthorized},
+		{"mcp.example.com", "made-up-token", http.StatusUnauthorized},
+		{"127.0.0.1:8080", "", http.StatusUnauthorized},
+		{"localhost:8080", "", http.StatusUnauthorized},
+		{"[::1]:8080", "", http.StatusUnauthorized},
+		{"other.example.com", "", http.StatusForbidden},
+		{"192.168.1.5:8080", "", http.StatusForbidden},
+	} {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader("{}"))
+		r.Host = c.host
+		if c.token != "" {
+			r.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("Host %s, token %q: status %d, want %d", c.host, c.token, w.Code, c.want)
+		}
+		if got := w.Header().Get("WWW-Authenticate"); c.want == http.StatusUnauthorized && !strings.Contains(got, challenge) {
+			t.Errorf("Host %s, token %q: WWW-Authenticate = %q, want %s", c.host, c.token, got, challenge)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/oauth-protected-resource/mcp", nil))
+	var meta struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil || meta.Resource != publicURL+"/mcp" || len(meta.AuthorizationServers) != 1 || meta.AuthorizationServers[0] != publicURL {
+		t.Errorf("protected resource metadata = %s", w.Body)
+	}
+}
+
+// TestOAuthToolCall connects the SDK's own OAuth client, which finds the
+// servers from the 401, signs in through the form and calls a tool.
+func TestOAuthToolCall(t *testing.T) {
+	fake, client := newFake(t)
+	var docs *httptest.Server
+	docs = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"client_id":                  docs.URL + r.URL.Path,
+			"redirect_uris":              []string{"http://127.0.0.1/callback"},
+			"token_endpoint_auth_method": "none",
+		})
+	}))
+	t.Cleanup(docs.Close)
+	// The public URL is the test server's own, known once it runs.
+	var handler http.Handler
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+	as := oauth.New(srv.URL, ownerPassword, discard)
+	as.ClientHost = strings.TrimPrefix(docs.URL, "https://")
+	as.HTTPClient.Transport = docs.Client().Transport
+	handler = logRequests(discard, newHandler(client, srv.URL, as, discard))
+
+	browser := *srv.Client()
+	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	signIn := func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+		resp, err := browser.Get(args.URL)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		m := regexp.MustCompile(`name="id" value="([^"]+)"`).FindSubmatch(body)
+		if m == nil {
+			return nil, fmt.Errorf("no sign-in form: %d %s", resp.StatusCode, body)
+		}
+		resp, err = browser.PostForm(srv.URL+"/authorize", url.Values{"id": {string(m[1])}, "password": {ownerPassword}})
+		if err != nil {
+			return nil, err
+		}
+		resp.Body.Close()
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			return nil, err
+		}
+		return &auth.AuthorizationResult{Code: loc.Query().Get("code"), State: loc.Query().Get("state")}, nil
+	}
+	oauthClient, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
+		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: docs.URL + "/client"},
+		RedirectURL:                    "http://127.0.0.1:53682/callback",
+		AuthorizationCodeFetcher:       signIn,
+		Client:                         srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).
+		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: srv.Client(), OAuthHandler: oauthClient}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_supplies", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || len(fake.lastCalls()) != 1 {
+		t.Fatalf("tool result %s, Datadis calls %v; want one call", text(t, res), fake.lastCalls())
+	}
+}
+
+func TestLoggedResponsesCanFlush(t *testing.T) {
+	rec := &statusRecorder{ResponseWriter: httptest.NewRecorder()}
+	if err := http.NewResponseController(rec).Flush(); err != nil {
+		t.Fatalf("Flush through statusRecorder: %v", err)
 	}
 }

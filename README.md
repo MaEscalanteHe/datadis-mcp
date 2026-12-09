@@ -43,12 +43,20 @@ The server keeps every successful answer in memory for 24 hours and serves a rep
 |---|---|---|
 | `DATADIS_USERNAME` | required | NIF of the Datadis account |
 | `DATADIS_PASSWORD` | required | Password of the Datadis account |
-| `MCP_ADDR` | `127.0.0.1:8080` | Listen address: a loopback IP address such as `127.0.0.1` or `[::1]` (see below) |
+| `MCP_ADDR` | `127.0.0.1:8080` | Listen address. Without OAuth it must be a loopback IP address such as `127.0.0.1` or `[::1]` (see below) |
+| `MCP_PUBLIC_URL` | none | With OAuth, the https origin clients reach the server at, such as `https://mcp.example.com`, with no port or path |
+| `MCP_OWNER_PASSWORD` | none | With OAuth, the password the sign-in form asks for, at least 20 characters |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
-Logs record the method, path, status and duration of each Datadis request. They never include the query string (NIFs and CUPS), the password or the token.
+Setting both `MCP_PUBLIC_URL` and `MCP_OWNER_PASSWORD` turns OAuth on; setting only one is an error.
+
+Logs record the method, path, status and duration of each Datadis request, and the method, path, `Host`, status and duration of each request the server answers. They never include query strings (NIFs, CUPS, authorization codes), passwords or tokens.
 
 ## Running
+
+### Open, on loopback
+
+Without the OAuth variables the server has no authentication, so it refuses to listen on anything but a loopback IP address: anyone who reaches the port could read the account's data. Host names such as `localhost` are refused too, because they can resolve to another address.
 
 ```sh
 export DATADIS_USERNAME=... DATADIS_PASSWORD=...
@@ -61,7 +69,22 @@ The server answers at `http://127.0.0.1:8080/mcp`. To use it from Claude Code:
 claude mcp add --transport http datadis http://127.0.0.1:8080/mcp
 ```
 
-The server has no authentication yet, so it refuses to listen on anything but a loopback IP address: anyone who reaches the port could read the account's data. Host names such as `localhost` are refused too, because they can resolve to another address.
+### Behind OAuth
+
+With `MCP_PUBLIC_URL` and `MCP_OWNER_PASSWORD`, `/mcp` needs an access token from the OAuth 2.1 authorization server built into the binary, and `MCP_ADDR` may be any address. It is meant for one owner who connects from claude.ai and Claude Code:
+
+- Clients identify themselves with a Client ID Metadata Document, and only documents hosted on `claude.ai` are accepted. There is no dynamic client registration.
+- Signing in shows a form that asks for `MCP_OWNER_PASSWORD`. It answers every attempt without locking out, which is why the password needs at least 20 characters.
+- Tokens live in memory, so after a restart every client has to connect again. Access tokens last an hour, and refresh tokens 30 days from the last refresh.
+- `/mcp` only answers requests whose `Host` is the public host or a loopback one.
+
+The server speaks plain HTTP: a reverse proxy in front of it has to serve `MCP_PUBLIC_URL` over TLS. Any WAF or bot protection in front has to let Anthropic's servers reach `/mcp`, `/token` and `/.well-known/`, or claude.ai cannot connect.
+
+In claude.ai, add `<MCP_PUBLIC_URL>/mcp` as a custom connector with Claude's OAuth client. In Claude Code:
+
+```sh
+claude mcp add --transport http datadis https://mcp.example.com/mcp
+```
 
 ## Development
 
