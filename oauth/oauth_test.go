@@ -520,8 +520,12 @@ func TestClientDocCache(t *testing.T) {
 	h.s.HTTPClient.Transport = failingTransport{}
 	h.startSignIn(h.authParams()) // served from the cache
 	h.clock = h.clock.Add(clientDocTTL)
-	if w := h.do("GET", "/authorize?"+h.authParams().Encode(), nil); w.Code != http.StatusBadRequest {
+	w := h.do("GET", "/authorize?"+h.authParams().Encode(), nil)
+	if w.Code != http.StatusBadRequest {
 		t.Errorf("after the cache expired: %d, want a new fetch that fails", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "no network") {
+		t.Errorf("the error page shows the network error: %s", w.Body)
 	}
 }
 

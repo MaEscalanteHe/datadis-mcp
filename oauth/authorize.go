@@ -171,15 +171,18 @@ func (s *Server) clientDoc(ctx context.Context, clientID string) (*clientDoc, er
 	return doc, nil
 }
 
+// fetchClientDoc downloads and checks a client metadata document. Its errors
+// reach the error page, so network details go to the log instead.
 func (s *Server) fetchClientDoc(ctx context.Context, clientID string) (*clientDoc, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, clientID, nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("its client_id is not a valid URL")
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching its metadata: %w", err)
+		s.log.Warn("fetching client metadata failed", "client_id", clientID, "error", err)
+		return nil, errors.New("its metadata could not be fetched")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -187,14 +190,15 @@ func (s *Server) fetchClientDoc(ctx context.Context, clientID string) (*clientDo
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading its metadata: %w", err)
+		s.log.Warn("reading client metadata failed", "client_id", clientID, "error", err)
+		return nil, errors.New("its metadata could not be read")
 	}
 	if len(body) > maxBody {
 		return nil, errors.New("its metadata is larger than 64 KB")
 	}
 	var doc clientDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, fmt.Errorf("its metadata is not valid JSON: %w", err)
+		return nil, errors.New("its metadata is not valid JSON")
 	}
 	if doc.ClientID != clientID {
 		return nil, errors.New("its metadata names another client_id")
