@@ -27,19 +27,25 @@ func RegisterTools(server *mcp.Server, client *datadis.Client) {
 	RegisterGetReactiveData(server, client)
 }
 
-// yearMonth, measurementType and granularity carry their own schemas, so the
-// SDK rejects a malformed value before it reaches Datadis, which rate-limits
-// with 429.
+// These types carry their own schemas, so the SDK rejects a malformed value
+// before it reaches Datadis, which rate-limits with 429. The codes are the
+// ones Datadis documents.
 type (
 	yearMonth       string
 	measurementType string
 	granularity     string
+	distributorCode string
+	pointType       string
+	cupsCode        string
 )
 
 var schemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[yearMonth]():       {Type: "string", Pattern: `^\d{4}/(0[1-9]|1[0-2])$`},
 	reflect.TypeFor[measurementType](): {Type: "string", Enum: []any{"0", "1"}},
 	reflect.TypeFor[granularity]():     {Type: "string", Enum: []any{"day", "month"}},
+	reflect.TypeFor[distributorCode](): {Type: "string", Enum: []any{"1", "2", "3", "4", "5", "6", "7", "8"}},
+	reflect.TypeFor[pointType]():       {Type: "string", Enum: []any{"1", "2", "3", "4", "5"}},
+	reflect.TypeFor[cupsCode]():        {Type: "string", MinLength: jsonschema.Ptr(1)},
 }}
 
 // Parameter groups shared by several tools. A field without omitempty is
@@ -49,15 +55,15 @@ type (
 		AuthorizedNif string `json:"authorizedNif,omitempty" jsonschema:"NIF of a person who authorized this account to read their data. Leave it out for the account's own supplies."`
 	}
 	supply struct {
-		Cups            string `json:"cups" jsonschema:"CUPS of the supply, as returned by get_supplies."`
-		DistributorCode string `json:"distributorCode" jsonschema:"Distributor code of the supply, as returned by get_supplies."`
+		Cups            cupsCode        `json:"cups" jsonschema:"CUPS of the supply, as returned by get_supplies."`
+		DistributorCode distributorCode `json:"distributorCode" jsonschema:"Distributor code of the supply, as returned by get_supplies."`
 	}
 	monthRange struct {
 		StartDate yearMonth `json:"startDate" jsonschema:"Start month, as YYYY/MM."`
 		EndDate   yearMonth `json:"endDate" jsonschema:"End month, included, as YYYY/MM. Use the same month as startDate for a single month."`
 	}
 	point struct {
-		PointType string `json:"pointType" jsonschema:"Point type of the supply (1 to 5), as returned by get_supplies."`
+		PointType pointType `json:"pointType" jsonschema:"Point type of the supply (1 to 5), as returned by get_supplies."`
 	}
 )
 

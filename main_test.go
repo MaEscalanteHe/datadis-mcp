@@ -191,6 +191,9 @@ func TestInvalidArgumentsNeverReachDatadis(t *testing.T) {
 		"month 13":            {"endDate": "2026/13"},
 		"dash separator":      {"startDate": "2026-01"},
 		"measurement type 2":  {"measurementType": "2"},
+		"empty cups":          {"cups": ""},
+		"distributor code 9":  {"distributorCode": "9"},
+		"point type 6":        {"pointType": "6"},
 		"missing cups":        {"cups": nil},
 		"pointType as number": {"pointType": 5},
 	} {

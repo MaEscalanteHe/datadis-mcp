@@ -7,7 +7,7 @@ import (
 
 type getSuppliesInput struct {
 	authorized
-	DistributorCode string `json:"distributorCode,omitempty" jsonschema:"Only list the supplies of this distributor, using a code from get_distributors_with_supplies."`
+	DistributorCode distributorCode `json:"distributorCode,omitempty" jsonschema:"Only list the supplies of this distributor, using a code from get_distributors_with_supplies."`
 }
 
 // RegisterGetSupplies adds get_supplies.

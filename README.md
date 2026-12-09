@@ -16,7 +16,7 @@ Most tools are passthroughs: they take the same parameters as the Datadis endpoi
 | `get_max_power` | `get-max-power-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
 | `get_reactive_data` | `get-reactive-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
 
-Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). The server rejects malformed arguments before they reach Datadis. It leaves out the endpoints that create, cancel or delete data, and `get-groups-v2` and `list-authorization`, which answer 403 to personal accounts.
+Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). Before calling Datadis, the server rejects malformed months, unknown distributor codes, point types and measurement types, and an empty CUPS. It leaves out the endpoints that create, cancel or delete data, and `get-groups-v2` and `list-authorization`, which answer 403 to personal accounts.
 
 ## Datadis limits
 
