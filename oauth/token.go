@@ -69,7 +69,8 @@ func (s *Server) exchangeCode(now time.Time, f url.Values) (*tokenResponse, *tok
 	switch {
 	case !ok || !now.Before(c.expires):
 		return nil, &tokenError{"invalid_grant", "unknown, used or expired code"}
-	case f.Get("client_id") != c.ClientID || f.Get("redirect_uri") != c.RedirectURI:
+	// OAuth 2.1 drops redirect_uri from this request; PKCE binds the code.
+	case f.Get("client_id") != c.ClientID || f.Has("redirect_uri") && f.Get("redirect_uri") != c.RedirectURI:
 		return nil, &tokenError{"invalid_grant", "client_id or redirect_uri differs from the authorization request"}
 	case f.Get("resource") != s.resource:
 		return nil, &tokenError{"invalid_target", "resource must be " + s.resource}

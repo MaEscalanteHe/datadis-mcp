@@ -311,6 +311,12 @@ func TestTokenChecksTheRequest(t *testing.T) {
 	form.Del("resource")
 	status, body := h.token(form)
 	wantError(t, status, body, "invalid_target")
+
+	form = h.exchangeForm(h.code(h.authParams()))
+	form.Del("redirect_uri")
+	if status, body := h.token(form); status != http.StatusOK {
+		t.Errorf("exchange without redirect_uri = %d %v, want tokens", status, body)
+	}
 }
 
 func TestClientIDInBasicHeader(t *testing.T) {
