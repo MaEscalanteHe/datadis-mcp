@@ -1,0 +1,148 @@
+// Package datadis is a minimal client for the Datadis private API.
+package datadis
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultBaseURL hosts both the login endpoint and the private API.
+const DefaultBaseURL = "https://datadis.es"
+
+const (
+	loginPath = "/nikola-auth/tokens/login"
+	apiPath   = "/api-private/api/"
+	// Datadis is slow: some queries take well over a minute.
+	httpTimeout = 3 * time.Minute
+)
+
+// Error is a non-200 answer from Datadis. Wrong credentials arrive as a 500
+// whose body says "Bad credentials".
+type Error struct {
+	Status int
+	Body   string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("datadis: status %d: %s", e.Status, e.Body)
+}
+
+// Client logs in once and shares the token across calls. It is safe for
+// concurrent use.
+type Client struct {
+	baseURL  string
+	username string
+	password string
+	http     *http.Client
+	log      *slog.Logger
+
+	mu    sync.Mutex
+	token string
+}
+
+// New returns a client for the Datadis instance at baseURL.
+func New(baseURL, username, password string, log *slog.Logger) *Client {
+	return &Client{
+		baseURL:  strings.TrimRight(baseURL, "/"),
+		username: username,
+		password: password,
+		http:     &http.Client{Timeout: httpTimeout},
+		log:      log,
+	}
+}
+
+// Get calls the API endpoint (for example "get-supplies-v2") with params as
+// the query string and returns the response body. After a 401 it logs in
+// again and retries once.
+func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
+	token, err := c.currentToken(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	status, body, err := c.get(ctx, endpoint, params, token)
+	if err == nil && status == http.StatusUnauthorized {
+		if token, err = c.currentToken(ctx, token); err != nil {
+			return nil, err
+		}
+		status, body, err = c.get(ctx, endpoint, params, token)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, &Error{Status: status, Body: string(body)}
+	}
+	return body, nil
+}
+
+// currentToken returns the shared token, logging in when there is none or
+// when it is still the stale one that Datadis just rejected. Holding the lock
+// during the login makes concurrent callers wait for it instead of starting
+// their own.
+func (c *Client) currentToken(ctx context.Context, stale string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != "" && c.token != stale {
+		return c.token, nil
+	}
+	form := url.Values{"username": {c.username}, "password": {c.password}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+loginPath, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	status, body, err := c.do(req, loginPath)
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", &Error{Status: status, Body: string(body)}
+	}
+	token := strings.TrimSpace(string(body))
+	if token == "" {
+		return "", errors.New("datadis: login returned an empty token")
+	}
+	c.token = token
+	return token, nil
+}
+
+func (c *Client) get(ctx context.Context, endpoint string, params url.Values, token string) (int, []byte, error) {
+	path := apiPath + endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+params.Encode(), nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	return c.do(req, path)
+}
+
+// do sends req and logs it by path only: the query string carries NIFs and
+// CUPS, and the form body carries the password.
+func (c *Client) do(req *http.Request, path string) (int, []byte, error) {
+	start := time.Now()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.log.Error("datadis request failed", "method", req.Method, "path", path, "duration", time.Since(start))
+		// url.Error repeats the full URL, query string included.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return 0, nil, fmt.Errorf("datadis: %s %s: %w", req.Method, path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	c.log.Info("datadis request", "method", req.Method, "path", path, "status", resp.StatusCode, "duration", time.Since(start))
+	if err != nil {
+		return 0, nil, fmt.Errorf("datadis: %s %s: reading body: %w", req.Method, path, err)
+	}
+	return resp.StatusCode, body, nil
+}
