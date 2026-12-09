@@ -79,17 +79,21 @@ func (s *Server) exchangeCode(now time.Time, f url.Values) (*tokenResponse, *tok
 }
 
 // rotate swaps a refresh token for new tokens. Reusing a swapped one revokes
-// its whole family. The caller holds s.mu.
+// its whole family, unless it comes back within refreshGrace: a client that
+// lost the response, or refreshed twice at once, gets new tokens instead of
+// losing the session. The caller holds s.mu.
 func (s *Server) rotate(now time.Time, f url.Values) (*tokenResponse, *tokenError) {
 	t, ok := s.refresh[f.Get("refresh_token")]
 	switch {
 	case !ok || !now.Before(t.expires) || t.fam.revoked:
 		return nil, &tokenError{"invalid_grant", "unknown, expired or revoked refresh token"}
-	case t.used:
+	case !t.usedAt.IsZero() && !now.Before(t.usedAt.Add(refreshGrace)):
 		t.fam.revoked = true
 		return nil, &tokenError{"invalid_grant", "refresh token already used: every token of this sign-in is revoked"}
 	}
-	t.used = true
+	if t.usedAt.IsZero() {
+		t.usedAt = now
+	}
 	return s.issue(now, t.fam), nil
 }
 

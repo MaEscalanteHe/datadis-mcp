@@ -23,6 +23,7 @@ const (
 	codeTTL      = 60 * time.Second
 	accessTTL    = time.Hour
 	refreshTTL   = 30 * 24 * time.Hour
+	refreshGrace = 30 * time.Second
 	clientDocTTL = 24 * time.Hour // shortcut: Claude's docs set no cache lifetime for CIMDs, revisit if one appears
 	maxBody      = 64 << 10       // request bodies and client metadata documents
 )
@@ -89,7 +90,7 @@ type accessToken struct {
 type refreshToken struct {
 	fam     *family
 	expires time.Time
-	used    bool
+	usedAt  time.Time // zero until it is first swapped
 }
 
 // New returns a server whose issuer is publicURL, an https origin, and whose

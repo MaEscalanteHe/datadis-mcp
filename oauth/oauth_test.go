@@ -411,6 +411,7 @@ func TestRotatedRefreshRevokesFamily(t *testing.T) {
 	access2, refresh2 := body["access_token"].(string), body["refresh_token"].(string)
 	otherAccess, otherRefresh := h.tokens()
 
+	h.clock = h.clock.Add(refreshGrace)
 	status, body := h.refreshWith(refresh1)
 	wantError(t, status, body, "invalid_grant")
 	status, body = h.refreshWith(refresh2)
@@ -424,6 +425,28 @@ func TestRotatedRefreshRevokesFamily(t *testing.T) {
 	if status, body := h.refreshWith(otherRefresh); status != http.StatusOK {
 		t.Errorf("refresh of another family = %d %v", status, body)
 	}
+}
+
+func TestRefreshRetryWithinGrace(t *testing.T) {
+	h := newHarness(t)
+	_, refresh := h.tokens()
+	_, first := h.refreshWith(refresh)
+	h.clock = h.clock.Add(refreshGrace - time.Second)
+	status, retry := h.refreshWith(refresh) // as if the first response got lost
+	if status != http.StatusOK {
+		t.Fatalf("retry within the grace period = %d %v, want new tokens", status, retry)
+	}
+	for _, body := range []map[string]any{first, retry} {
+		if !h.valid(body["access_token"].(string)) {
+			t.Error("an access token from the retried refresh is not valid")
+		}
+		if status, b := h.refreshWith(body["refresh_token"].(string)); status != http.StatusOK {
+			t.Errorf("refresh with a token from the retried refresh = %d %v", status, b)
+		}
+	}
+	h.clock = h.clock.Add(time.Second) // the grace period counts from the first swap
+	status, body := h.refreshWith(refresh)
+	wantError(t, status, body, "invalid_grant")
 }
 
 func TestExpiredTokens(t *testing.T) {
