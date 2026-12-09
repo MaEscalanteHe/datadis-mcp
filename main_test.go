@@ -416,11 +416,11 @@ func TestOAuthToolCall(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		m := regexp.MustCompile(`name="id" value="([^"]+)"`).FindSubmatch(body)
+		m := regexp.MustCompile(`name="request" value="([^"]+)"`).FindSubmatch(body)
 		if m == nil {
 			return nil, fmt.Errorf("no sign-in form: %d %s", resp.StatusCode, body)
 		}
-		resp, err = browser.PostForm(srv.URL+"/authorize", url.Values{"id": {string(m[1])}, "password": {ownerPassword}})
+		resp, err = browser.PostForm(srv.URL+"/authorize", url.Values{"request": {string(m[1])}, "password": {ownerPassword}})
 		if err != nil {
 			return nil, err
 		}

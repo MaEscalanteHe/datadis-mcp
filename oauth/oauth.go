@@ -6,6 +6,7 @@ package oauth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"log/slog"
@@ -23,8 +24,7 @@ const (
 	accessTTL    = time.Hour
 	refreshTTL   = 30 * 24 * time.Hour
 	clientDocTTL = 24 * time.Hour // shortcut: Claude's docs set no cache lifetime for CIMDs, revisit if one appears
-	maxPending   = 100
-	maxBody      = 64 << 10 // request bodies and client metadata documents
+	maxBody      = 64 << 10       // request bodies and client metadata documents
 )
 
 // Server is the authorization server. Mount its routes with Register and check
@@ -40,12 +40,12 @@ type Server struct {
 	issuer       string
 	resource     string
 	passwordHash [32]byte
+	sealKey      [32]byte // signs the requests the sign-in form carries
 	metadata     []byte
 	log          *slog.Logger
 	now          func() time.Time
 
 	mu      sync.Mutex
-	pending map[string]*pendingAuth // by the id in the sign-in form
 	codes   map[string]*authCode
 	access  map[string]*accessToken
 	refresh map[string]*refreshToken
@@ -54,16 +54,19 @@ type Server struct {
 
 // grant is what an authorization request asked for, checked again at /token.
 type grant struct {
-	clientID    string
-	redirectURI string
-	challenge   string
-	resource    string
+	ClientID    string `json:"client_id"`
+	RedirectURI string `json:"redirect_uri"`
+	Challenge   string `json:"code_challenge"`
+	Resource    string `json:"resource"`
 }
 
+// pendingAuth is a checked authorization request waiting for the owner's
+// password. The sign-in form carries it sealed, so pending sign-ins take no
+// memory and nobody can crowd them out.
 type pendingAuth struct {
 	grant
-	state   string
-	expires time.Time
+	State   string    `json:"state"`
+	Expires time.Time `json:"expires"`
 }
 
 type authCode struct {
@@ -103,12 +106,12 @@ func New(publicURL, ownerPassword string, log *slog.Logger) *Server {
 		passwordHash: sha256.Sum256([]byte(ownerPassword)),
 		log:          log,
 		now:          time.Now,
-		pending:      map[string]*pendingAuth{},
 		codes:        map[string]*authCode{},
 		access:       map[string]*accessToken{},
 		refresh:      map[string]*refreshToken{},
 		clients:      map[string]cachedClient{},
 	}
+	rand.Read(s.sealKey[:])
 	// RFC 8414 metadata with only the fields Claude needs to pick CIMD.
 	s.metadata, _ = json.Marshal(map[string]any{
 		"issuer":                                publicURL,
@@ -150,7 +153,6 @@ func (s *Server) Verify(_ context.Context, token string, _ *http.Request) (*auth
 
 // prune drops what has expired. The caller holds s.mu.
 func (s *Server) prune(now time.Time) {
-	maps.DeleteFunc(s.pending, func(_ string, p *pendingAuth) bool { return !now.Before(p.expires) })
 	maps.DeleteFunc(s.codes, func(_ string, c *authCode) bool { return !now.Before(c.expires) })
 	maps.DeleteFunc(s.access, func(_ string, t *accessToken) bool { return !now.Before(t.expires) })
 	maps.DeleteFunc(s.refresh, func(_ string, t *refreshToken) bool { return !now.Before(t.expires) })

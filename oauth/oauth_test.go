@@ -128,12 +128,12 @@ func (h *harness) authParams() url.Values {
 	}
 }
 
-var formID = regexp.MustCompile(`name="id" value="([^"]+)"`)
+var formRequest = regexp.MustCompile(`name="request" value="([^"]+)"`)
 
 func (h *harness) startSignIn(p url.Values) string {
 	h.t.Helper()
 	w := h.do("GET", "/authorize?"+p.Encode(), nil)
-	m := formID.FindStringSubmatch(w.Body.String())
+	m := formRequest.FindStringSubmatch(w.Body.String())
 	if w.Code != http.StatusOK || m == nil {
 		h.t.Fatalf("GET /authorize = %d %s, want the sign-in form", w.Code, w.Body)
 	}
@@ -159,7 +159,7 @@ func redirected(t *testing.T, w *httptest.ResponseRecorder, redirectURI string) 
 func (h *harness) code(p url.Values) string {
 	h.t.Helper()
 	id := h.startSignIn(p)
-	q := redirected(h.t, h.do("POST", "/authorize", url.Values{"id": {id}, "password": {testPassword}}), p.Get("redirect_uri"))
+	q := redirected(h.t, h.do("POST", "/authorize", url.Values{"request": {id}, "password": {testPassword}}), p.Get("redirect_uri"))
 	if q.Get("state") != p.Get("state") || q.Get("code") == "" {
 		h.t.Fatalf("redirect query = %v, want a code and state %q", q, p.Get("state"))
 	}
@@ -341,7 +341,7 @@ func TestRedirectURIs(t *testing.T) {
 		p.Set("client_id", h.docs+c.client)
 		p.Set("redirect_uri", c.redirect)
 		w := h.do("GET", "/authorize?"+p.Encode(), nil)
-		if got := formID.MatchString(w.Body.String()); got != c.ok {
+		if got := formRequest.MatchString(w.Body.String()); got != c.ok {
 			t.Errorf("%s with redirect_uri %s: form shown = %v, want %v (%d)", c.client, c.redirect, got, c.ok, w.Code)
 		}
 		if !c.ok && (w.Code != http.StatusBadRequest || w.Header().Get("Location") != "") {
@@ -367,7 +367,7 @@ func TestClientIDChecks(t *testing.T) {
 		p := h.authParams()
 		p.Set("client_id", clientID)
 		w := h.do("GET", "/authorize?"+p.Encode(), nil)
-		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || formID.MatchString(w.Body.String()) {
+		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || formRequest.MatchString(w.Body.String()) {
 			t.Errorf("client_id %q: got %d to %q, want an error page", clientID, w.Code, w.Header().Get("Location"))
 		}
 	}
@@ -379,7 +379,7 @@ func TestClientIDMustBeHTTPS(t *testing.T) {
 	h.s.ClientHost = strings.TrimPrefix(plain.URL, "http://")
 	p := h.authParams()
 	p.Set("client_id", plain.URL+"/code")
-	if w := h.do("GET", "/authorize?"+p.Encode(), nil); w.Code != http.StatusBadRequest || formID.MatchString(w.Body.String()) {
+	if w := h.do("GET", "/authorize?"+p.Encode(), nil); w.Code != http.StatusBadRequest || formRequest.MatchString(w.Body.String()) {
 		t.Errorf("http client_id: got %d, want an error page", w.Code)
 	}
 }
@@ -446,7 +446,7 @@ func TestExpiredTokens(t *testing.T) {
 func TestSignInErrors(t *testing.T) {
 	h := newHarness(t)
 	signIn := func(id, password string) *httptest.ResponseRecorder {
-		return h.do("POST", "/authorize", url.Values{"id": {id}, "password": {password}})
+		return h.do("POST", "/authorize", url.Values{"request": {id}, "password": {password}})
 	}
 	if w := signIn("made-up-id", testPassword); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 		t.Errorf("unknown id: got %d to %q, want an error page", w.Code, w.Header().Get("Location"))
@@ -466,16 +466,23 @@ func TestSignInErrors(t *testing.T) {
 	redirected(t, signIn(id, testPassword), h.authParams().Get("redirect_uri")) // the owner can retry
 }
 
-func TestPendingLimit(t *testing.T) {
+func TestSealedRequest(t *testing.T) {
 	h := newHarness(t)
-	for range maxPending {
-		h.startSignIn(h.authParams())
+	sealed := h.startSignIn(h.authParams())
+	data, sig, _ := strings.Cut(sealed, ".")
+	payload, _ := base64.RawURLEncoding.DecodeString(data)
+	tampered := strings.Replace(string(payload), "53682", "53683", 1) // another redirect port
+	other := New(testIssuer, testPassword, slog.New(slog.DiscardHandler))
+	for name, req := range map[string]string{
+		"tampered":       base64.RawURLEncoding.EncodeToString([]byte(tampered)) + "." + sig,
+		"another server": other.seal(pendingAuth{grant: grant{RedirectURI: "http://127.0.0.1:1/callback"}, Expires: h.clock.Add(pendingTTL)}),
+		"no signature":   data,
+	} {
+		w := h.do("POST", "/authorize", url.Values{"request": {req}, "password": {testPassword}})
+		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+			t.Errorf("%s request: got %d to %q, want an error page", name, w.Code, w.Header().Get("Location"))
+		}
 	}
-	if w := h.do("GET", "/authorize?"+h.authParams().Encode(), nil); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("sign-in over the limit = %d, want 503", w.Code)
-	}
-	h.clock = h.clock.Add(pendingTTL)
-	h.startSignIn(h.authParams()) // expired requests make room
 }
 
 func TestBodyLimit(t *testing.T) {

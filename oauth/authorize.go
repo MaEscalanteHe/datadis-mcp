@@ -2,9 +2,11 @@ package oauth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -34,78 +37,86 @@ type cachedClient struct {
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	g := grant{
-		clientID:    q.Get("client_id"),
-		redirectURI: q.Get("redirect_uri"),
-		challenge:   q.Get("code_challenge"),
-		resource:    q.Get("resource"),
+		ClientID:    q.Get("client_id"),
+		RedirectURI: q.Get("redirect_uri"),
+		Challenge:   q.Get("code_challenge"),
+		Resource:    q.Get("resource"),
 	}
-	doc, err := s.clientDoc(r.Context(), g.clientID)
+	doc, err := s.clientDoc(r.Context(), g.ClientID)
 	if err != nil {
 		s.page(w, http.StatusBadRequest, pageData{Error: "This client is not allowed: " + err.Error()})
 		return
 	}
-	if !slices.ContainsFunc(doc.RedirectURIs, func(u string) bool { return sameRedirect(u, g.redirectURI) }) {
+	if !slices.ContainsFunc(doc.RedirectURIs, func(u string) bool { return sameRedirect(u, g.RedirectURI) }) {
 		s.page(w, http.StatusBadRequest, pageData{Error: "The redirect_uri is not registered for this client."})
 		return
 	}
 	state := q.Get("state")
 	switch {
 	case q.Get("response_type") != "code":
-		redirect(w, r, g.redirectURI, state, url.Values{"error": {"unsupported_response_type"}})
+		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"unsupported_response_type"}})
 		return
-	case g.challenge == "" || q.Get("code_challenge_method") != "S256":
-		redirect(w, r, g.redirectURI, state, url.Values{"error": {"invalid_request"}, "error_description": {"PKCE with S256 is required"}})
+	case g.Challenge == "" || q.Get("code_challenge_method") != "S256":
+		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"invalid_request"}, "error_description": {"PKCE with S256 is required"}})
 		return
-	case g.resource != s.resource:
-		redirect(w, r, g.redirectURI, state, url.Values{"error": {"invalid_target"}, "error_description": {"resource must be " + s.resource}})
-		return
-	}
-
-	now := s.now()
-	s.mu.Lock()
-	s.prune(now)
-	full := len(s.pending) >= maxPending
-	id := rand.Text()
-	if !full {
-		s.pending[id] = &pendingAuth{grant: g, state: state, expires: now.Add(pendingTTL)}
-	}
-	s.mu.Unlock()
-	if full {
-		s.page(w, http.StatusServiceUnavailable, pageData{Error: "Too many sign-ins in progress. Try again in a few minutes."})
+	case g.Resource != s.resource:
+		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"invalid_target"}, "error_description": {"resource must be " + s.resource}})
 		return
 	}
-	s.page(w, http.StatusOK, formData(id, g))
+	sealed := s.seal(pendingAuth{grant: g, State: state, Expires: s.now().Add(pendingTTL)})
+	s.page(w, http.StatusOK, formData(sealed, g))
 }
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	id := r.PostFormValue("id")
+	sealed := r.PostFormValue("request")
 	hash := sha256.Sum256([]byte(r.PostFormValue("password")))
-
 	now := s.now()
-	s.mu.Lock()
-	p, ok := s.pending[id]
-	ok = ok && now.Before(p.expires)
+	p, ok := s.open(sealed)
+	ok = ok && now.Before(p.Expires)
 	match := ok && subtle.ConstantTimeCompare(hash[:], s.passwordHash[:]) == 1
-	var code string
-	if match {
-		code = rand.Text()
-		delete(s.pending, id)
-		s.codes[code] = &authCode{grant: p.grant, expires: now.Add(codeTTL)}
-	}
-	s.mu.Unlock()
 
 	switch {
 	case !ok:
-		s.page(w, http.StatusBadRequest, pageData{Error: "This sign-in request has expired or does not exist. Start again from Claude."})
+		s.page(w, http.StatusBadRequest, pageData{Error: "This sign-in request has expired or is not valid. Start again from Claude."})
 	case !match:
-		// The request stays pending, so the owner can try again.
-		data := formData(id, p.grant)
+		// The same request goes back in the form, so the owner can try again.
+		data := formData(sealed, p.grant)
 		data.Error = "Wrong password."
 		s.page(w, http.StatusForbidden, data)
 	default:
-		redirect(w, r, p.redirectURI, p.state, url.Values{"code": {code}})
+		code := rand.Text()
+		s.mu.Lock()
+		s.codes[code] = &authCode{grant: p.grant, expires: now.Add(codeTTL)}
+		s.mu.Unlock()
+		redirect(w, r, p.RedirectURI, p.State, url.Values{"code": {code}})
 	}
+}
+
+// seal signs p for the sign-in form: base64url(JSON) "." base64url(HMAC).
+// Until it expires, a sealed request can be sent again, and every try needs
+// the password.
+func (s *Server) seal(p pendingAuth) string {
+	payload, _ := json.Marshal(p)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(s.mac(payload))
+}
+
+// open returns the request in sealed if this server sealed it.
+func (s *Server) open(sealed string) (pendingAuth, bool) {
+	var p pendingAuth
+	data, sig, _ := strings.Cut(sealed, ".")
+	payload, err1 := base64.RawURLEncoding.DecodeString(data)
+	got, err2 := base64.RawURLEncoding.DecodeString(sig)
+	if err1 != nil || err2 != nil || !hmac.Equal(got, s.mac(payload)) {
+		return p, false
+	}
+	return p, json.Unmarshal(payload, &p) == nil
+}
+
+func (s *Server) mac(payload []byte) []byte {
+	m := hmac.New(sha256.New, s.sealKey[:])
+	m.Write(payload)
+	return m.Sum(nil)
 }
 
 func redirect(w http.ResponseWriter, r *http.Request, redirectURI, state string, params url.Values) {
@@ -196,15 +207,15 @@ func (s *Server) fetchClientDoc(ctx context.Context, clientID string) (*clientDo
 
 type pageData struct {
 	Error    string
-	ID       string // set to show the form
+	Request  string // the sealed request; set to show the form
 	Client   string // host of the client_id
 	Redirect string // host the code goes to
 }
 
-func formData(id string, g grant) pageData {
-	c, _ := url.Parse(g.clientID)
-	r, _ := url.Parse(g.redirectURI)
-	return pageData{ID: id, Client: c.Host, Redirect: r.Hostname()}
+func formData(sealed string, g grant) pageData {
+	c, _ := url.Parse(g.ClientID)
+	r, _ := url.Parse(g.RedirectURI)
+	return pageData{Request: sealed, Client: c.Host, Redirect: r.Hostname()}
 }
 
 func (s *Server) page(w http.ResponseWriter, status int, data pageData) {
@@ -233,11 +244,11 @@ button { margin-top: 1rem; }
 <body>
 <h1>Datadis MCP</h1>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-{{if .ID}}
+{{if .Request}}
 <p><strong>{{.Client}}</strong> asks to read the Datadis account of this server. After you sign in, the access goes to <strong>{{.Redirect}}</strong>.</p>
 <p>Continue only if you have just started connecting from Claude yourself.</p>
 <form method="post" action="/authorize">
-<input type="hidden" name="id" value="{{.ID}}">
+<input type="hidden" name="request" value="{{.Request}}">
 <label for="password">Owner password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
 <button type="submit">Sign in</button>
