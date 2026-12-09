@@ -122,8 +122,13 @@ func TestAbandonedQueryStillFillsTheCache(t *testing.T) {
 	}()
 	waitFor(t, func() bool { return f.calls.Load() >= 1 })
 	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the cancelled call kept waiting for Datadis")
 	}
 	release()
 	waitFor(t, func() bool { _, ok := c.cache.get("get-max-power-v2?" + distinct(1).Encode()); return ok })
@@ -162,5 +167,21 @@ func TestQueriesRacingTheCacheReachDatadisOnce(t *testing.T) {
 		if n > 1 {
 			t.Errorf("query %s reached Datadis %d times", query, n)
 		}
+	}
+}
+
+func TestPutDropsExpiredEntries(t *testing.T) {
+	_, c := newFake(t, ok)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).UnixNano())
+	c.cache.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	for i, advance := range []time.Duration{0, cacheTTL} {
+		clock.Add(int64(advance))
+		if _, err := c.Get(context.Background(), "get-max-power-v2", distinct(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, kept := c.cache.entries["get-max-power-v2?"+distinct(0).Encode()]; kept || len(c.cache.entries) != 1 {
+		t.Fatalf("cache = %v, want only the new entry", c.cache.entries)
 	}
 }
