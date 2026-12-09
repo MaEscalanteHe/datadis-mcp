@@ -68,6 +68,7 @@ func summarize(body []byte, g granularity) ([]byte, error) {
 	var resp struct {
 		TimeCurve []struct {
 			Date string `json:"date"`
+			Time string `json:"time"`
 			kwh
 		} `json:"timeCurve"`
 		DistributorError json.RawMessage `json:"distributorError"`
@@ -78,6 +79,12 @@ func summarize(body []byte, g granularity) ([]byte, error) {
 	totals := []*total{}
 	byPeriod := map[string]*total{}
 	for _, row := range resp.TimeCurve {
+		// Hours run from 01:00 to 24:00. i-DE sometimes adds a 00:00 row to a
+		// day that already has all 24 (reported by python-edata); counting it
+		// would add an hour.
+		if row.Time == "00:00" {
+			continue
+		}
 		period := row.Date
 		if g == "month" && len(period) >= len("YYYY/MM") {
 			period = period[:len("YYYY/MM")]

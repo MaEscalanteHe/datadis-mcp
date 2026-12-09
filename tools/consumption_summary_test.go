@@ -4,6 +4,7 @@ import "testing"
 
 const curve = `{
   "timeCurve" : [
+    {"cups": "ES0000000000000001AB", "date": "2026/01/01", "time": "00:00", "consumptionKWh": 9.9, "surplusEnergyKWh": 9.9, "generationEnergyKWh": 9.9, "selfConsumptionEnergyKWh": 9.9},
     {"cups": "ES0000000000000001AB", "date": "2026/01/01", "time": "01:00", "consumptionKWh": 0.1, "surplusEnergyKWh": 0.0, "generationEnergyKWh": null, "selfConsumptionEnergyKWh": null},
     {"cups": "ES0000000000000001AB", "date": "2026/01/01", "time": "24:00", "consumptionKWh": 0.2, "surplusEnergyKWh": 0.0, "generationEnergyKWh": null, "selfConsumptionEnergyKWh": null},
     {"cups": "ES0000000000000001AB", "date": "2026/01/02", "time": "01:00", "consumptionKWh": 1.5, "surplusEnergyKWh": 0.25, "generationEnergyKWh": 2.0, "selfConsumptionEnergyKWh": null},
