@@ -26,6 +26,7 @@ const (
 	refreshGrace = 30 * time.Second
 	clientDocTTL = 5 * time.Minute // claude.ai serves its documents with max-age=300
 	maxBody      = 64 << 10        // request bodies and client metadata documents
+	maxState     = 1 << 10
 )
 
 // Server is the authorization server. Mount its routes with Register and check

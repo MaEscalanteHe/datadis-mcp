@@ -393,6 +393,8 @@ func TestAuthorizeErrorsGoToTheClient(t *testing.T) {
 		{"resource", "", "invalid_target"},
 		{"code_challenge_method", "plain", "invalid_request"},
 		{"code_challenge", "", "invalid_request"},
+		{"code_challenge", "not-a-sha256-hash", "invalid_request"},
+		{"code_challenge", challenge(testVerifier) + "AAAA", "invalid_request"},
 		{"response_type", "token", "unsupported_response_type"},
 	} {
 		p := h.authParams()
@@ -400,6 +402,41 @@ func TestAuthorizeErrorsGoToTheClient(t *testing.T) {
 		q := redirected(t, h.do("GET", "/authorize?"+p.Encode(), nil), p.Get("redirect_uri"))
 		if q.Get("error") != c.want || q.Get("state") != p.Get("state") {
 			t.Errorf("%s=%q: redirect query %v, want error %s and the state", c.param, c.value, q, c.want)
+		}
+	}
+}
+
+func TestLongStateIsRefused(t *testing.T) {
+	h := newHarness(t)
+	p := h.authParams()
+	p.Set("state", strings.Repeat("s", maxState+1))
+	q := redirected(t, h.do("GET", "/authorize?"+p.Encode(), nil), p.Get("redirect_uri"))
+	if q.Get("error") != "invalid_request" || q.Has("state") {
+		t.Errorf("redirect query %v, want invalid_request without the state", q)
+	}
+	p.Set("state", strings.Repeat("s", maxState))
+	h.startSignIn(p)
+}
+
+func TestVerifierFormat(t *testing.T) {
+	for verifier, ok := range map[string]bool{
+		strings.Repeat("a", 43):                                 true,
+		strings.Repeat("a", 128):                                true,
+		"aA0-._~" + strings.Repeat("b", 36):                     true,
+		strings.Repeat("a", 42):                                 false,
+		strings.Repeat("a", 129):                                false,
+		strings.Repeat("a", 42) + "+":                           false,
+		"+" + strings.Repeat("a", 42):                           false,
+		strings.Repeat("a", 21) + " " + strings.Repeat("a", 21): false,
+	} {
+		h := newHarness(t)
+		p := h.authParams()
+		p.Set("code_challenge", challenge(verifier))
+		form := h.exchangeForm(h.code(p))
+		form.Set("code_verifier", verifier)
+		status, body := h.token(form)
+		if got := status == http.StatusOK; got != ok || (!ok && body["error"] != "invalid_request") {
+			t.Errorf("verifier %q (%d characters): got %d %v, want ok=%v", verifier, len(verifier), status, body, ok)
 		}
 	}
 }

@@ -52,10 +52,14 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	state := q.Get("state")
 	switch {
+	case len(state) > maxState:
+		// The answer goes without the state, which is too long to echo.
+		redirect(w, r, g.RedirectURI, "", url.Values{"error": {"invalid_request"}, "error_description": {"state is longer than 1 KB"}})
+		return
 	case q.Get("response_type") != "code":
 		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"unsupported_response_type"}})
 		return
-	case g.Challenge == "" || q.Get("code_challenge_method") != "S256":
+	case q.Get("code_challenge_method") != "S256" || !validChallenge(g.Challenge):
 		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"invalid_request"}, "error_description": {"PKCE with S256 is required"}})
 		return
 	case q.Get("resource") != s.resource:

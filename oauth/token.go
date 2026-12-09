@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -72,6 +73,8 @@ func (s *Server) exchangeCode(now time.Time, f url.Values) (*tokenResponse, *tok
 		return nil, &tokenError{"invalid_grant", "client_id or redirect_uri differs from the authorization request"}
 	case f.Get("resource") != s.resource:
 		return nil, &tokenError{"invalid_target", "resource must be " + s.resource}
+	case !validVerifier(f.Get("code_verifier")):
+		return nil, &tokenError{"invalid_request", "code_verifier must have 43 to 128 unreserved characters"}
 	case !pkceMatches(f.Get("code_verifier"), c.Challenge):
 		return nil, &tokenError{"invalid_grant", "code_verifier does not match code_challenge"}
 	}
@@ -108,6 +111,20 @@ func (s *Server) issue(now time.Time, fam *family) *tokenResponse {
 		ExpiresIn:    int(accessTTL.Seconds()),
 		RefreshToken: refresh,
 	}
+}
+
+const unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+
+// validVerifier follows RFC 7636, section 4.1. Trim leaves nothing only when
+// every character is unreserved.
+func validVerifier(v string) bool {
+	return len(v) >= 43 && len(v) <= 128 && strings.Trim(v, unreserved) == ""
+}
+
+// validChallenge accepts what S256 produces: a SHA-256 hash in base64url.
+func validChallenge(c string) bool {
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	return err == nil && len(b) == sha256.Size
 }
 
 func pkceMatches(verifier, challenge string) bool {
