@@ -86,6 +86,15 @@ In claude.ai, add `<MCP_PUBLIC_URL>/mcp` as a custom connector with Claude's OAu
 claude mcp add --transport http datadis https://mcp.example.com/mcp
 ```
 
+### Container image
+
+```sh
+docker build -t datadis-mcp .
+docker run -p 8080:8080 --env-file datadis-mcp.env datadis-mcp
+```
+
+`datadis-mcp.env` holds the variables of the configuration table. The image sets `MCP_ADDR=0.0.0.0:8080`, so it only starts with OAuth configured. The binary is static, and runs the same outside a container, for example in an LXC.
+
 ## Development
 
 ```sh
