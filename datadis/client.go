@@ -22,7 +22,7 @@ const DefaultBaseURL = "https://datadis.es"
 const (
 	loginPath = "/nikola-auth/tokens/login"
 	apiPath   = "/api-private/api/"
-	// Generous on purpose: the slowest call measured on 2026-12-09 took 8 s;
+	// Generous on purpose: the slowest call measured took 8 s;
 	// python-edata uses the same timeout.
 	httpTimeout = 3 * time.Minute
 )

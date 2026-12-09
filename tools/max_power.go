@@ -16,7 +16,7 @@ func RegisterGetMaxPower(server *mcp.Server, client *datadis.Client) {
 	addTool[getMaxPowerInput](server, client, &mcp.Tool{
 		Name: "get_max_power",
 		// The docs give maxPower both in kW and in W; real values are kW
-		// (checked against a 5 kW contract on 2026-12-09).
+		// (checked against a 5 kW contract).
 		Description: "Returns the highest power demanded by one supply, in kW, in each tariff period of a range of months, " +
 			"with the date and time it happened." +
 			noteRangeLimits + noteDistributorError,

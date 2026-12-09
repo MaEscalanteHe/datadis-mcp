@@ -236,7 +236,7 @@ func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
 	}
 	starterCtx, cancelStarter := context.WithCancel(context.Background())
 	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
-	starter := call(starterCtx) // starts the login
+	starter := call(starterCtx)
 	waitFor(t, func() bool { return f.attempts.Load() >= 1 })
 	waiter := call(waiterCtx)
 	patient := call(context.Background())

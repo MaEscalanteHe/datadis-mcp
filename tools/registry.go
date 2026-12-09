@@ -71,7 +71,7 @@ type (
 )
 
 // Notes for the agent that it cannot work out from the schema. Behaviour
-// seen in calls to Datadis on 2026-12-09, with three exceptions: the date
+// seen in calls to Datadis, with three exceptions: the date
 // rules other than the two-year limit come from the text of Datadis's 400
 // answer, the point types with quarter-hourly values come from its
 // documentation, and the failure on a contract's first month comes from

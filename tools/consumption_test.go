@@ -55,9 +55,9 @@ func TestCheckDays(t *testing.T) {
 		{"", "", true},
 		{"2026/01/01", "2026/02/28", true},
 		{"2026/02/10", "2026/02/10", true},
-		{"2026/02/10", "2026/02/01", false}, // reversed
-		{"2025/12/31", "", false},           // before startDate's month
-		{"", "2026/03/01", false},           // after endDate's month
+		{"2026/02/10", "2026/02/01", false},
+		{"2025/12/31", "", false}, // before startDate's month
+		{"", "2026/03/01", false}, // after endDate's month
 	} {
 		if err := checkDays(c.first, c.last, "2026/01", "2026/02"); (err == nil) != c.ok {
 			t.Errorf("checkDays(%q, %q) = %v, want ok=%v", c.first, c.last, err, c.ok)
