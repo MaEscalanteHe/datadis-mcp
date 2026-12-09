@@ -31,15 +31,24 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, tokenError{"invalid_request", "the body must be a form of at most 64 KB"})
 		return
 	}
+	f := r.PostForm
+	// Clients that detect the auth style, such as golang.org/x/oauth2, first
+	// send client_id form-encoded in a Basic header (RFC 6749, section 2.3.1).
+	// Public clients have no secret, so only the id counts.
+	if id, _, ok := r.BasicAuth(); ok && f.Get("client_id") == "" {
+		if id, err := url.QueryUnescape(id); err == nil {
+			f.Set("client_id", id)
+		}
+	}
 	now := s.now()
 	s.mu.Lock()
 	var res *tokenResponse
 	var fail *tokenError
-	switch r.PostForm.Get("grant_type") {
+	switch f.Get("grant_type") {
 	case "authorization_code":
-		res, fail = s.exchangeCode(now, r.PostForm)
+		res, fail = s.exchangeCode(now, f)
 	case "refresh_token":
-		res, fail = s.rotate(now, r.PostForm)
+		res, fail = s.rotate(now, f)
 	default:
 		fail = &tokenError{"unsupported_grant_type", "grant_type must be authorization_code or refresh_token"}
 	}

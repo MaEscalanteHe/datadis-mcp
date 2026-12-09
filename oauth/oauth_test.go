@@ -308,6 +308,21 @@ func TestTokenChecksTheRequest(t *testing.T) {
 	wantError(t, status, body, "invalid_target")
 }
 
+func TestClientIDInBasicHeader(t *testing.T) {
+	h := newHarness(t)
+	form := h.exchangeForm(h.code(h.authParams()))
+	clientID := form.Get("client_id")
+	form.Del("client_id")
+	r := httptest.NewRequest("POST", "/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetBasicAuth(url.QueryEscape(clientID), "")
+	w := httptest.NewRecorder()
+	h.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Errorf("exchange with client_id in a Basic header = %d %s", w.Code, w.Body)
+	}
+}
+
 func TestRedirectURIs(t *testing.T) {
 	h := newHarness(t)
 	for _, c := range []struct {
