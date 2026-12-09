@@ -25,20 +25,21 @@ func RegisterGetConsumptionSummary(server *mcp.Server, client *datadis.Client) {
 		Description: "Returns daily or monthly totals of one supply's consumption for a range of months: consumed, surplus, generated and self-consumed kWh, " +
 			"and how many hours had a consumption value. Prefer it to get_consumption_data when totals are enough: " +
 			"a month of hourly values is about 720 rows, a month of daily totals is 31. " +
-			"It sends Datadis the same query as get_consumption_data with measurementType \"0\", so asking both tools for the same range within 24 hours gets a 429." +
+			"It asks Datadis the same query as get_consumption_data with measurementType \"0\", so both tools share one cached answer for the same range." +
 			noteRangeLimits + noteDistributorError,
-	}, func(ctx context.Context, in getConsumptionSummaryInput) ([]byte, error) {
+	}, func(ctx context.Context, in getConsumptionSummaryInput) (datadis.Response, error) {
 		params, err := queryParams(in)
 		if err != nil {
-			return nil, err
+			return datadis.Response{}, err
 		}
 		params.Del("granularity")
 		params.Set("measurementType", "0") // totals need nothing finer than hourly values
-		body, err := client.Get(ctx, "get-consumption-data-v2", params)
+		resp, err := client.Get(ctx, "get-consumption-data-v2", params)
 		if err != nil {
-			return nil, err
+			return resp, err
 		}
-		return summarize(body, in.Granularity)
+		resp.Body, err = summarize(resp.Body, in.Granularity)
+		return resp, err
 	})
 }
 

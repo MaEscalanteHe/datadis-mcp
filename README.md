@@ -26,6 +26,8 @@ These come from calls to Datadis in December 2026:
 - A range may not start more than two years back. Datadis's error message adds that it may not end after the current month or start after it ends.
 - One month of hourly consumption is about 720 rows and 180 KB of JSON.
 
+The server keeps every successful answer in memory for 24 hours and serves a repeated query from there, with a note giving the time Datadis answered. The cache is lost on restart. While it lasts, a repeated query never reaches Datadis, `get_consumption_summary` and an hourly `get_consumption_data` share one query, and a call the client gave up on still fills the cache.
+
 ## Configuration
 
 | Variable | Default | Meaning |

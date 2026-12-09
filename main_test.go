@@ -243,3 +243,66 @@ func TestHTTPClientListsTools(t *testing.T) {
 		t.Fatalf("got %d tools over HTTP, want %d", len(res.Tools), want)
 	}
 }
+
+func callTool(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("%s: tool error: %v", name, res.Content)
+	}
+	return res
+}
+
+// cacheNote returns the text of the note that marks a cached answer, or "".
+func cacheNote(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	switch len(res.Content) {
+	case 1:
+		return ""
+	case 2:
+		return res.Content[1].(*mcp.TextContent).Text
+	}
+	t.Fatalf("content = %v, want the answer and at most a cache note", res.Content)
+	return ""
+}
+
+func TestRepeatedCallIsServedFromCacheWithANote(t *testing.T) {
+	fake, client := newFake(t)
+	session := connect(t, client)
+	args := map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/01"}
+	first := callTool(t, session, "get_max_power", args)
+	second := callTool(t, session, "get_max_power", args)
+	if note := cacheNote(t, first); note != "" {
+		t.Errorf("fresh answer carries a cache note: %q", note)
+	}
+	if note := cacheNote(t, second); !strings.Contains(note, "server's cache") {
+		t.Errorf("repeated answer note = %q, want the cache note", note)
+	}
+	if a, b := first.Content[0].(*mcp.TextContent).Text, second.Content[0].(*mcp.TextContent).Text; a != b {
+		t.Errorf("cached answer %q differs from the first %q", b, a)
+	}
+	if calls := fake.lastCalls(); len(calls) != 1 {
+		t.Errorf("Datadis got %v, want one call", calls)
+	}
+}
+
+func TestSummaryAndHourlyCurveShareOneQuery(t *testing.T) {
+	fake, client := newFake(t)
+	session := connect(t, client)
+	args := map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/01", "pointType": "5"}
+	args["granularity"] = "day"
+	callTool(t, session, "get_consumption_summary", args)
+	args["granularity"] = "month"
+	callTool(t, session, "get_consumption_summary", args)
+	delete(args, "granularity")
+	args["measurementType"] = "0"
+	if note := cacheNote(t, callTool(t, session, "get_consumption_data", args)); note == "" {
+		t.Error("the hourly curve did not come from the cache")
+	}
+	if calls := fake.lastCalls(); len(calls) != 1 {
+		t.Errorf("Datadis got %v, want one call", calls)
+	}
+}

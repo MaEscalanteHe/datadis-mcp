@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/maescalantehe/datadis-mcp/datadis"
@@ -75,48 +76,60 @@ const (
 	distributorCodes     = "Distributor codes: 1 Viesgo, 2 E-distribución, 3 E-redes, 4 ASEME, 5 UFD, 6 EOSA, 7 CIDE, 8 IDE."
 	noteDistributorError = " A 200 response may also carry distributorError entries. For distributors where the account has no supplies they can be ignored: code 15 or 10 (\"Error interno distribuidora\") or code 2 (the distributor cannot give data for that NIF). An entry for the supply's own distributor next to empty data means that distributor returned nothing for the request."
 	noteRangeLimits      = " Datadis answers 400 when a month is after the current one, when startDate is after endDate, or when startDate is more than two years back: the earliest accepted month is the first one that starts within the last two years." +
-		" It answers 429 (\"Consulta ya realizada en las últimas 24 horas\") to the exact same query repeated within 24 hours, so reuse earlier results; a different range counts as a different query." +
+		" Datadis answers 429 (\"Consulta ya realizada en las últimas 24 horas\") to the exact same query repeated within 24 hours. This server keeps every answer for 24 hours and serves a repeated query from that cache, marked with the time Datadis gave it; a repeat still gets 429 after a server restart, or when another client asked first." +
 		" Some distributors fail a range that includes the first month of a contract: if a multi-month range fails or comes back empty, ask month by month."
 )
 
 // addTool registers a passthrough tool for endpoint, with In as its input.
 func addTool[In any](server *mcp.Server, client *datadis.Client, tool *mcp.Tool, endpoint string) {
-	register(server, tool, func(ctx context.Context, in In) ([]byte, error) {
+	register(server, tool, func(ctx context.Context, in In) (datadis.Response, error) {
 		params, err := queryParams(in)
 		if err != nil {
-			return nil, err
+			return datadis.Response{}, err
 		}
-		body, err := client.Get(ctx, endpoint, params)
+		resp, err := client.Get(ctx, endpoint, params)
 		if err != nil {
-			return nil, err
+			return resp, err
 		}
 		// Datadis indents its JSON: compacting it saves the agent about a
-		// quarter of the tokens.
+		// quarter of the tokens. The cached body is shared, so compact a copy.
 		var compact bytes.Buffer
-		if json.Compact(&compact, body) != nil {
-			return body, nil
+		if json.Compact(&compact, resp.Body) == nil {
+			resp.Body = compact.Bytes()
 		}
-		return compact.Bytes(), nil
+		return resp, nil
 	})
 }
 
 // register adds a tool whose input schema comes from In and whose result is
-// the text run returns.
-func register[In any](server *mcp.Server, tool *mcp.Tool, run func(context.Context, In) ([]byte, error)) {
+// the body run returns, followed by a note when that body comes from the
+// cache.
+func register[In any](server *mcp.Server, tool *mcp.Tool, run func(context.Context, In) (datadis.Response, error)) {
 	schema, err := jsonschema.For[In](schemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("tool %s: %v", tool.Name, err)) // an input struct without a schema is a programming error
 	}
 	tool.InputSchema = schema
 	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
-		text, err := run(ctx, in)
+		resp, err := run(ctx, in)
 		if err != nil {
 			// The SDK turns the error into a result with IsError, so the agent
 			// reads Datadis's status and message and can fix its arguments.
 			return nil, nil, err
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil
+		content := []mcp.Content{&mcp.TextContent{Text: string(resp.Body)}}
+		if !resp.CachedAt.IsZero() {
+			content = append(content, &mcp.TextContent{Text: cacheNote(resp.CachedAt)})
+		}
+		return &mcp.CallToolResult{Content: content}, nil, nil
 	})
+}
+
+// cacheNote tells the agent how old a cached answer is, which matters for the
+// current month: its data keeps growing after the answer.
+func cacheNote(at time.Time) string {
+	return "This answer comes from the server's cache: Datadis gave it at " + at.Format(time.RFC3339) +
+		" and refuses to repeat the same query within 24 hours."
 }
 
 // queryParams turns an input struct into query parameters named after its

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,20 @@ func newGatedFake(t *testing.T, gate <-chan struct{}, api http.HandlerFunc) (*fa
 
 func ok(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"ok":true}`) }
 
+// distinct returns query parameters unique to call i, so the client's cache
+// does not answer it.
+func distinct(i int) url.Values { return url.Values{"call": {strconv.Itoa(i)}} }
+
+// releaseOnCleanup opens gate when the test ends, before the fake server
+// closes, so a failing test cannot leave handlers blocked on it. Call it after
+// creating the fake; the returned func opens the gate earlier.
+func releaseOnCleanup(t *testing.T, gate chan struct{}) (release func()) {
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	return release
+}
+
 // waitFor polls cond for up to two seconds.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
@@ -113,21 +128,20 @@ func TestSequentialCallsShareOneLogin(t *testing.T) {
 		gotQuery = r.URL.Query()
 		onlyToken("token-1")(w, r)
 	})
-	params := url.Values{"cups": {"ES0000000000000000XX"}}
-	for range 2 {
-		body, err := c.Get(context.Background(), "get-supplies-v2", params)
+	for _, cups := range []string{"ES0000000000000000XX", "ES0000000000000001XX"} {
+		resp, err := c.Get(context.Background(), "get-supplies-v2", url.Values{"cups": {cups}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(body) != `{"ok":true}` {
-			t.Fatalf("body = %q", body)
+		if string(resp.Body) != `{"ok":true}` || !resp.CachedAt.IsZero() {
+			t.Fatalf("response = %+v, want a fresh {\"ok\":true}", resp)
+		}
+		if gotQuery.Get("cups") != cups {
+			t.Fatalf("query = %v, want cups %s", gotQuery, cups)
 		}
 	}
 	if got := f.logins.Load(); got != 1 {
 		t.Fatalf("logins = %d, want 1", got)
-	}
-	if gotQuery.Get("cups") != "ES0000000000000000XX" {
-		t.Fatalf("query = %v", gotQuery)
 	}
 }
 
@@ -136,9 +150,9 @@ func TestConcurrentCallsShareOneLogin(t *testing.T) {
 	// logins however the goroutines interleave.
 	f, c := newFake(t, onlyToken("token-2"))
 	var wg sync.WaitGroup
-	for range 20 {
+	for i := range 20 {
 		wg.Go(func() {
-			if _, err := c.Get(context.Background(), "get-supplies-v2", nil); err != nil {
+			if _, err := c.Get(context.Background(), "get-supplies-v2", distinct(i)); err != nil {
 				t.Error(err)
 			}
 		})
@@ -185,19 +199,20 @@ func TestDatadisErrorKeepsStatusAndBody(t *testing.T) {
 func TestFailedLoginIsSharedByConcurrentCalls(t *testing.T) {
 	gate := make(chan struct{})
 	f, c := newGatedFake(t, gate, ok)
+	release := releaseOnCleanup(t, gate)
 	c.password = "wrong"
 	var wg sync.WaitGroup
-	for range 20 {
+	for i := range 20 {
 		wg.Go(func() {
 			var derr *Error
-			if _, err := c.Get(context.Background(), "get-supplies-v2", nil); !errors.As(err, &derr) || derr.Status != http.StatusInternalServerError {
+			if _, err := c.Get(context.Background(), "get-supplies-v2", distinct(i)); !errors.As(err, &derr) || derr.Status != http.StatusInternalServerError {
 				t.Errorf("err = %v, want the login's 500", err)
 			}
 		})
 	}
-	waitFor(t, func() bool { return f.attempts.Load() == 1 })
+	waitFor(t, func() bool { return f.attempts.Load() >= 1 })
 	time.Sleep(100 * time.Millisecond) // let the other calls join the attempt in flight
-	close(gate)
+	release()
 	wg.Wait()
 	if got := f.attempts.Load(); got != 1 {
 		t.Fatalf("login attempts = %d, want 1", got)
@@ -207,10 +222,14 @@ func TestFailedLoginIsSharedByConcurrentCalls(t *testing.T) {
 func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
 	gate := make(chan struct{})
 	f, c := newGatedFake(t, gate, ok)
+	release := releaseOnCleanup(t, gate)
+	calls := 0
 	call := func(ctx context.Context) <-chan error {
+		calls++
+		params := distinct(calls) // so the calls share the login, not the query
 		done := make(chan error, 1)
 		go func() {
-			_, err := c.Get(ctx, "get-supplies-v2", nil)
+			_, err := c.Get(ctx, "get-supplies-v2", params)
 			done <- err
 		}()
 		return done
@@ -218,7 +237,7 @@ func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
 	starterCtx, cancelStarter := context.WithCancel(context.Background())
 	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
 	starter := call(starterCtx) // starts the login
-	waitFor(t, func() bool { return f.attempts.Load() == 1 })
+	waitFor(t, func() bool { return f.attempts.Load() >= 1 })
 	waiter := call(waiterCtx)
 	patient := call(context.Background())
 	time.Sleep(100 * time.Millisecond) // let both join the login in flight
@@ -239,7 +258,7 @@ func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
 			t.Errorf("%s kept waiting for the login after its context ended", c.name)
 		}
 	}
-	close(gate)
+	release()
 	if err := <-patient; err != nil {
 		t.Fatalf("patient caller: %v", err)
 	}
@@ -271,6 +290,7 @@ func TestLogsAndErrorsCarryNoSecretsOrPersonalData(t *testing.T) {
 		t.Fatal(err)
 	}
 	failing.Store(true)
+	params.Set("measurementType", "0") // a new query, or the cache would answer it
 	_, err := c.Get(context.Background(), "get-supplies-v2", params)
 	if err == nil {
 		t.Fatal("call over a dropped connection succeeded")

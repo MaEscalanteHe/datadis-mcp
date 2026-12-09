@@ -38,8 +38,16 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("datadis: status %d: %s", e.Status, e.Body)
 }
 
-// Client logs in once and shares the token across calls. It is safe for
-// concurrent use.
+// Response is a 200 answer from Datadis.
+type Response struct {
+	Body []byte
+	// CachedAt is when Datadis gave the answer, set only when it comes from
+	// the cache.
+	CachedAt time.Time
+}
+
+// Client logs in once and shares the token across calls, and keeps every
+// answer for 24 hours. It is safe for concurrent use.
 type Client struct {
 	baseURL  string
 	username string
@@ -50,6 +58,9 @@ type Client struct {
 	logins singleflight.Group
 	mu     sync.Mutex
 	token  string
+
+	queries singleflight.Group
+	cache   queryCache
 }
 
 // New returns a client for the Datadis instance at baseURL.
@@ -64,14 +75,43 @@ func New(baseURL, username, password string, log *slog.Logger) *Client {
 			// points; Datadis does not redirect, so any 3xx comes back as an error.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		log: log,
+		log:   log,
+		cache: queryCache{now: time.Now, entries: map[string]cacheEntry{}},
 	}
 }
 
 // Get calls the API endpoint (for example "get-supplies-v2") with params as
-// the query string and returns the response body. After a 401 it logs in
-// again and retries once.
-func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
+// the query string. A query answered in the last 24 hours comes from the
+// cache, since Datadis would refuse it with 429. Identical concurrent queries
+// share one request, which goes on after its callers give up so that its
+// answer still reaches the cache: Datadis counts the query anyway.
+func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) (Response, error) {
+	key := endpoint + "?" + params.Encode() // Encode sorts the keys
+	if e, ok := c.cache.get(key); ok {
+		c.log.Info("datadis cache hit", "method", http.MethodGet, "path", apiPath+endpoint)
+		return Response{Body: e.body, CachedAt: e.fetched}, nil
+	}
+	result := c.queries.DoChan(key, func() (any, error) {
+		body, err := c.fetch(context.WithoutCancel(ctx), endpoint, params)
+		if err == nil {
+			c.cache.put(key, body)
+		}
+		return body, err
+	})
+	select {
+	case <-ctx.Done():
+		return Response{}, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return Response{}, r.Err
+		}
+		return Response{Body: r.Val.([]byte)}, nil
+	}
+}
+
+// fetch asks Datadis for one query. After a 401 it logs in again and retries
+// once.
+func (c *Client) fetch(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
 	token, err := c.currentToken(ctx, "")
 	if err != nil {
 		return nil, err
