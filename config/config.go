@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strings"
 )
 
 // Config holds the server settings.
@@ -82,6 +83,11 @@ func checkPublicURL(s string) error {
 	}
 	if u.Hostname() != u.Host {
 		return fmt.Errorf("MCP_PUBLIC_URL %q: must not have a port", s)
+	}
+	// Claude compares the resource with the URL entered in it, character by
+	// character.
+	if u.Host != strings.ToLower(u.Host) {
+		return fmt.Errorf("MCP_PUBLIC_URL %q: the host must be lowercase", s)
 	}
 	return nil
 }

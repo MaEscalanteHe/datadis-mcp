@@ -101,6 +101,7 @@ func TestCheckPublicURL(t *testing.T) {
 		"https://mcp.example.com?a=b":  false,
 		"https://mcp.example.com#frag": false,
 		"https://user@mcp.example.com": false,
+		"https://MCP.example.com":      false,
 		"https://":                     false,
 		"mcp.example.com":              false,
 		"":                             false,
