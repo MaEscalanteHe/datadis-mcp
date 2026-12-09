@@ -1,0 +1,6 @@
+# Allowlist: only what go build needs, so .env and local files stay out.
+*
+!go.mod
+!go.sum
+!**/*.go
+**/*_test.go
