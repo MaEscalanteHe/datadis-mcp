@@ -87,16 +87,21 @@ func New(baseURL, username, password string, log *slog.Logger) *Client {
 // answer still reaches the cache: Datadis counts the query anyway.
 func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) (Response, error) {
 	key := endpoint + "?" + params.Encode() // Encode sorts the keys
-	if e, ok := c.cache.get(key); ok {
-		c.log.Info("datadis cache hit", "method", http.MethodGet, "path", apiPath+endpoint)
-		return Response{Body: e.body, CachedAt: e.fetched}, nil
+	if resp, ok := c.cached(key, endpoint); ok {
+		return resp, nil
 	}
 	result := c.queries.DoChan(key, func() (any, error) {
-		body, err := c.fetch(context.WithoutCancel(ctx), endpoint, params)
-		if err == nil {
-			c.cache.put(key, body)
+		// A flight for this key may have filled the cache and ended between
+		// the check above and this one.
+		if resp, ok := c.cached(key, endpoint); ok {
+			return resp, nil
 		}
-		return body, err
+		body, err := c.fetch(context.WithoutCancel(ctx), endpoint, params)
+		if err != nil {
+			return Response{}, err
+		}
+		c.cache.put(key, body)
+		return Response{Body: body}, nil
 	})
 	select {
 	case <-ctx.Done():
@@ -105,8 +110,16 @@ func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) (R
 		if r.Err != nil {
 			return Response{}, r.Err
 		}
-		return Response{Body: r.Val.([]byte)}, nil
+		return r.Val.(Response), nil
 	}
+}
+
+func (c *Client) cached(key, endpoint string) (Response, bool) {
+	e, ok := c.cache.get(key)
+	if ok {
+		c.log.Info("datadis cache hit", "method", http.MethodGet, "path", apiPath+endpoint)
+	}
+	return Response{Body: e.body, CachedAt: e.fetched}, ok
 }
 
 // fetch asks Datadis for one query. After a 401 it logs in again and retries

@@ -135,3 +135,32 @@ func TestAbandonedQueryStillFillsTheCache(t *testing.T) {
 		t.Fatalf("API calls = %d, want 1", got)
 	}
 }
+
+func TestQueriesRacingTheCacheReachDatadisOnce(t *testing.T) {
+	// Callers that miss the cache just before a flight for their key ends
+	// must not start a second request: Datadis would answer it with 429.
+	var mu sync.Mutex
+	seen := map[string]int{}
+	_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.URL.RawQuery]++
+		mu.Unlock()
+		ok(w, r)
+	})
+	var wg sync.WaitGroup
+	for key := range 600 {
+		for range 4 {
+			wg.Go(func() {
+				if _, err := c.Get(context.Background(), "get-max-power-v2", distinct(key)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	for query, n := range seen {
+		if n > 1 {
+			t.Errorf("query %s reached Datadis %d times", query, n)
+		}
+	}
+}
