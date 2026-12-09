@@ -200,6 +200,8 @@ func TestInvalidArgumentsNeverReachDatadis(t *testing.T) {
 		"point type 6":        {"pointType": "6"},
 		"firstDay as a month": {"firstDay": "2026/01"},
 		"lastDay 32":          {"lastDay": "2026/01/32"},
+		"days reversed":       {"firstDay": "2026/02/10", "lastDay": "2026/02/01"},
+		"day after the range": {"firstDay": "2026/03/01"},
 		"missing cups":        {"cups": nil},
 		"pointType as number": {"pointType": 5},
 	} {

@@ -109,7 +109,7 @@ func summarize(body []byte, g granularity) ([]byte, error) {
 			}
 		}
 	}
-	return json.Marshal(struct {
+	return marshal(struct {
 		Granularity      granularity     `json:"granularity"`
 		Totals           []*total        `json:"totals"`
 		DistributorError json.RawMessage `json:"distributorError,omitempty"`

@@ -95,6 +95,18 @@ func addTool[In any](server *mcp.Server, client *datadis.Client, tool *mcp.Tool,
 	})
 }
 
+// marshal is json.Marshal without HTML escaping, so the text keeps &, < and >
+// as Datadis sent them.
+func marshal(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 // compactJSON drops the indentation Datadis adds, about a quarter of the
 // agent's tokens. It writes a copy, since cached bodies are shared, and returns
 // body as it is when it is not JSON.

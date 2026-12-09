@@ -40,6 +40,31 @@ func TestFilterDays(t *testing.T) {
 	}
 }
 
+func TestFilterDaysKeepsTextUnescaped(t *testing.T) {
+	got, err := filterDays([]byte(`{"timeCurve":[{"date":"2026/01/01","obtainMethod":"A & <B>"}]}`), "2026/01/01", "")
+	if err != nil || string(got) != `{"timeCurve":[{"date":"2026/01/01","obtainMethod":"A & <B>"}]}` {
+		t.Fatalf("got %s, %v; want &, < and > as sent", got, err)
+	}
+}
+
+func TestCheckDays(t *testing.T) {
+	for _, c := range []struct {
+		first, last day
+		ok          bool
+	}{
+		{"", "", true},
+		{"2026/01/01", "2026/02/28", true},
+		{"2026/02/10", "2026/02/10", true},
+		{"2026/02/10", "2026/02/01", false}, // reversed
+		{"2025/12/31", "", false},           // before startDate's month
+		{"", "2026/03/01", false},           // after endDate's month
+	} {
+		if err := checkDays(c.first, c.last, "2026/01", "2026/02"); (err == nil) != c.ok {
+			t.Errorf("checkDays(%q, %q) = %v, want ok=%v", c.first, c.last, err, c.ok)
+		}
+	}
+}
+
 func TestFilterDaysLeavesOtherAnswersAlone(t *testing.T) {
 	got, err := filterDays([]byte(`{ "reactiveEnergy" : null }`), "2026/01/01", "")
 	if err != nil || string(got) != `{"reactiveEnergy":null}` {

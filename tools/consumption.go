@@ -31,6 +31,9 @@ func RegisterGetConsumptionData(server *mcp.Server, client *datadis.Client) {
 			"For daily or monthly totals use get_consumption_summary instead." +
 			noteRangeLimits + noteDistributorError,
 	}, func(ctx context.Context, in getConsumptionDataInput) (datadis.Response, error) {
+		if err := checkDays(in.FirstDay, in.LastDay, in.StartDate, in.EndDate); err != nil {
+			return datadis.Response{}, err
+		}
 		params, err := queryParams(in)
 		if err != nil {
 			return datadis.Response{}, err
@@ -46,6 +49,20 @@ func RegisterGetConsumptionData(server *mcp.Server, client *datadis.Client) {
 		resp.Body, err = filterDays(resp.Body, in.FirstDay, in.LastDay)
 		return resp, err
 	})
+}
+
+// checkDays refuses a day filter that could only give an empty curve, which
+// the agent would take for missing data.
+func checkDays(first, last day, start, end yearMonth) error {
+	if first != "" && last != "" && first > last {
+		return fmt.Errorf("firstDay %s is after lastDay %s", first, last)
+	}
+	for _, d := range []day{first, last} {
+		if month := yearMonth(d[:min(len(d), len("YYYY/MM"))]); d != "" && (month < start || month > end) {
+			return fmt.Errorf("day %s is outside the queried months %s to %s", d, start, end)
+		}
+	}
+	return nil
 }
 
 // filterDays keeps the timeCurve rows dated from first to last, both included
@@ -80,8 +97,8 @@ func filterDays(body []byte, first, last day) ([]byte, error) {
 		}
 	}
 	var err error
-	if resp["timeCurve"], err = json.Marshal(kept); err != nil {
+	if resp["timeCurve"], err = marshal(kept); err != nil {
 		return nil, err
 	}
-	return json.Marshal(resp)
+	return marshal(resp)
 }
