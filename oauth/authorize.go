@@ -17,7 +17,6 @@ import (
 	"time"
 )
 
-// clientDoc is the part of a Client ID Metadata Document this server reads.
 type clientDoc struct {
 	ClientID                string   `json:"client_id"`
 	RedirectURIs            []string `json:"redirect_uris"`
@@ -78,7 +77,6 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	s.page(w, http.StatusOK, formData(id, g))
 }
 
-// signIn checks the owner password and sends the client its code.
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	id := r.PostFormValue("id")
@@ -110,7 +108,6 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// redirect sends the browser back to the client with params and state.
 func redirect(w http.ResponseWriter, r *http.Request, redirectURI, state string, params url.Values) {
 	u, _ := url.Parse(redirectURI) // sameRedirect has parsed it already
 	q := u.Query()
@@ -139,8 +136,6 @@ func sameRedirect(registered, got string) bool {
 	return reg.String() == u.String()
 }
 
-// clientDoc returns the metadata document at the client_id URL, from the
-// cache or fetched and checked.
 func (s *Server) clientDoc(ctx context.Context, clientID string) (*clientDoc, error) {
 	u, err := url.Parse(clientID)
 	if err != nil || u.Scheme != "https" || u.Host != s.ClientHost {

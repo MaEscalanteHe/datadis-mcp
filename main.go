@@ -93,7 +93,7 @@ func mcpHandler(client *datadis.Client, opts *mcp.StreamableHTTPOptions) http.Ha
 }
 
 // newHandler serves /mcp: open when as is nil, otherwise behind as, whose
-// routes it serves too. publicURL is the https origin as was created with.
+// routes it serves too.
 func newHandler(client *datadis.Client, publicURL string, as *oauth.Server, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	if as == nil {

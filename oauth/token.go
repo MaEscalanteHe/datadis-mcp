@@ -24,7 +24,6 @@ type tokenError struct {
 	Description string `json:"error_description,omitempty"`
 }
 
-// token serves the authorization_code and refresh_token grants.
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {

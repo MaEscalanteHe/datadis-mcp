@@ -49,7 +49,7 @@ type Server struct {
 	codes   map[string]*authCode
 	access  map[string]*accessToken
 	refresh map[string]*refreshToken
-	clients map[string]cachedClient // by client_id
+	clients map[string]cachedClient
 }
 
 // grant is what an authorization request asked for, checked again at /token.

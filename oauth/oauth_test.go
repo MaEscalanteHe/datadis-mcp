@@ -116,7 +116,6 @@ func challenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// authParams is a valid authorization request from the Claude Code-like client.
 func (h *harness) authParams() url.Values {
 	return url.Values{
 		"response_type":         {"code"},
@@ -131,7 +130,6 @@ func (h *harness) authParams() url.Values {
 
 var formID = regexp.MustCompile(`name="id" value="([^"]+)"`)
 
-// startSignIn sends the authorization request and returns the form's id.
 func (h *harness) startSignIn(p url.Values) string {
 	h.t.Helper()
 	w := h.do("GET", "/authorize?"+p.Encode(), nil)
@@ -145,7 +143,6 @@ func (h *harness) startSignIn(p url.Values) string {
 	return m[1]
 }
 
-// redirected checks that w redirects to redirectURI and returns its query.
 func redirected(t *testing.T, w *httptest.ResponseRecorder, redirectURI string) url.Values {
 	t.Helper()
 	loc, err := url.Parse(w.Header().Get("Location"))
@@ -169,7 +166,6 @@ func (h *harness) code(p url.Values) string {
 	return q.Get("code")
 }
 
-// exchangeForm is a valid token request for a code from authParams.
 func (h *harness) exchangeForm(code string) url.Values {
 	p := h.authParams()
 	return url.Values{
@@ -413,7 +409,7 @@ func TestRotatedRefreshRevokesFamily(t *testing.T) {
 	access1, refresh1 := h.tokens()
 	_, body := h.refreshWith(refresh1)
 	access2, refresh2 := body["access_token"].(string), body["refresh_token"].(string)
-	otherAccess, otherRefresh := h.tokens() // another sign-in
+	otherAccess, otherRefresh := h.tokens()
 
 	status, body := h.refreshWith(refresh1)
 	wantError(t, status, body, "invalid_grant")
