@@ -1,9 +1,10 @@
-// Package tools exposes the read-only Datadis endpoints as MCP tools. Each
-// tool passes its arguments to Datadis as the query string and returns
-// Datadis's JSON unchanged.
+// Package tools exposes the read-only Datadis endpoints as MCP tools. Most
+// tools pass their arguments to Datadis as the query string and return
+// Datadis's JSON, compacted.
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,22 +22,24 @@ func RegisterTools(server *mcp.Server, client *datadis.Client) {
 	RegisterGetDistributorsWithSupplies(server, client)
 	RegisterGetContractDetail(server, client)
 	RegisterGetConsumptionData(server, client)
+	RegisterGetConsumptionSummary(server, client)
 	RegisterGetMaxPower(server, client)
 	RegisterGetReactiveData(server, client)
-	RegisterGetGroups(server, client)
-	RegisterListAuthorizations(server, client)
 }
 
-// yearMonth and measurementType carry their own schemas, so the SDK rejects a
-// malformed value before it reaches Datadis, which rate-limits with 429.
+// yearMonth, measurementType and granularity carry their own schemas, so the
+// SDK rejects a malformed value before it reaches Datadis, which rate-limits
+// with 429.
 type (
 	yearMonth       string
 	measurementType string
+	granularity     string
 )
 
 var schemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[yearMonth]():       {Type: "string", Pattern: `^\d{4}/(0[1-9]|1[0-2])$`},
 	reflect.TypeFor[measurementType](): {Type: "string", Enum: []any{"0", "1"}},
+	reflect.TypeFor[granularity]():     {Type: "string", Enum: []any{"day", "month"}},
 }}
 
 // Parameter groups shared by several tools. A field without omitempty is
@@ -53,6 +56,9 @@ type (
 		StartDate yearMonth `json:"startDate" jsonschema:"Start month, as YYYY/MM."`
 		EndDate   yearMonth `json:"endDate" jsonschema:"End month, included, as YYYY/MM. Use the same month as startDate for a single month."`
 	}
+	point struct {
+		PointType string `json:"pointType" jsonschema:"Point type of the supply (1 to 5), as returned by get_supplies."`
+	}
 )
 
 // Notes for the agent that it cannot work out from the schema. Behaviour
@@ -68,23 +74,41 @@ const (
 
 // addTool registers a passthrough tool for endpoint, with In as its input.
 func addTool[In any](server *mcp.Server, client *datadis.Client, tool *mcp.Tool, endpoint string) {
+	register(server, tool, func(ctx context.Context, in In) ([]byte, error) {
+		params, err := queryParams(in)
+		if err != nil {
+			return nil, err
+		}
+		body, err := client.Get(ctx, endpoint, params)
+		if err != nil {
+			return nil, err
+		}
+		// Datadis indents its JSON: compacting it saves the agent about a
+		// quarter of the tokens.
+		var compact bytes.Buffer
+		if json.Compact(&compact, body) != nil {
+			return body, nil
+		}
+		return compact.Bytes(), nil
+	})
+}
+
+// register adds a tool whose input schema comes from In and whose result is
+// the text run returns.
+func register[In any](server *mcp.Server, tool *mcp.Tool, run func(context.Context, In) ([]byte, error)) {
 	schema, err := jsonschema.For[In](schemaOptions)
 	if err != nil {
 		panic(fmt.Sprintf("tool %s: %v", tool.Name, err)) // an input struct without a schema is a programming error
 	}
 	tool.InputSchema = schema
 	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
-		params, err := queryParams(in)
-		if err != nil {
-			return nil, nil, err
-		}
-		body, err := client.Get(ctx, endpoint, params)
+		text, err := run(ctx, in)
 		if err != nil {
 			// The SDK turns the error into a result with IsError, so the agent
 			// reads Datadis's status and message and can fix its arguments.
 			return nil, nil, err
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(body)}}}, nil, nil
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil
 	})
 }
 

@@ -2,7 +2,7 @@
 
 An MCP server, written in Go, that gives an AI agent read access to the private API of [Datadis](https://datadis.es), the Spanish platform where electricity distributors publish consumption data. It is an unofficial project, not affiliated with Datadis.
 
-Every tool is a passthrough: it takes the same parameters as the Datadis endpoint and returns Datadis's JSON unchanged.
+Most tools are passthroughs: they take the same parameters as the Datadis endpoint and return Datadis's JSON, compacted. `get_consumption_summary` adds up the hourly load curve into daily or monthly totals, which turns a month of hourly values (about 180 KB) into 4 KB or less.
 
 ## Tools
 
@@ -12,12 +12,11 @@ Every tool is a passthrough: it takes the same parameters as the Datadis endpoin
 | `get_distributors_with_supplies` | `get-distributors-with-supplies-v2` | `authorizedNif?` |
 | `get_contract_detail` | `get-contract-detail-v2` | `cups`, `distributorCode`, `authorizedNif?` |
 | `get_consumption_data` | `get-consumption-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `measurementType`, `pointType`, `authorizedNif?` |
+| `get_consumption_summary` | `get-consumption-data-v2`, hourly | `cups`, `distributorCode`, `startDate`, `endDate`, `pointType`, `granularity` (`day` or `month`), `authorizedNif?` |
 | `get_max_power` | `get-max-power-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
 | `get_reactive_data` | `get-reactive-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
-| `get_groups` | `get-groups-v2` | none |
-| `list_authorizations` | `list-authorization` | `ownerNif?` |
 
-Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). The server rejects malformed arguments before they reach Datadis, and leaves out the endpoints that create, cancel or delete data.
+Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). The server rejects malformed arguments before they reach Datadis. It leaves out the endpoints that create, cancel or delete data, and `get-groups-v2` and `list-authorization`, which answer 403 to personal accounts.
 
 ## Datadis limits
 
@@ -26,7 +25,6 @@ These were checked against Datadis in December 2026:
 - Repeating the exact same query within 24 hours gets a 429. A different date range counts as a new query.
 - A range may not start more than two years back, end after the current month, or start after it ends.
 - One month of hourly consumption is about 720 rows and 180 KB of JSON.
-- A personal account gets 403 from `get_groups` and `list_authorizations`.
 
 ## Configuration
 

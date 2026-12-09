@@ -15,8 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// fakeDatadis records the API calls it receives and answers each with a
-// canned body, or with status 400 for the endpoints in failing.
+// fakeDatadis records the API calls it receives and answers each with an
+// indented JSON body naming the endpoint, like Datadis's own indentation, or
+// with status 400 for the endpoints in failing.
 type fakeDatadis struct {
 	mu      sync.Mutex
 	calls   []string // endpoint?query
@@ -36,7 +37,7 @@ func (f *fakeDatadis) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "parámetros incorrectos", http.StatusBadRequest)
 		return
 	}
-	fmt.Fprintf(w, `{"endpoint":%q}`, endpoint)
+	fmt.Fprintf(w, "{\n  \"endpoint\" : %q\n}", endpoint)
 }
 
 func (f *fakeDatadis) lastCalls() []string {
@@ -88,41 +89,51 @@ const (
 	nif  = "11111111H"
 )
 
+// toolCases covers every tool. result is the expected tool text; empty means
+// the fake's body for the endpoint, compacted.
 var toolCases = []struct {
 	tool     string
 	args     map[string]any
 	endpoint string
 	query    url.Values
+	result   string
 }{
-	{"get_supplies", map[string]any{}, "get-supplies-v2", url.Values{}},
+	{"get_supplies", map[string]any{}, "get-supplies-v2", url.Values{}, ""},
 	{"get_supplies", map[string]any{"authorizedNif": nif, "distributorCode": "2"}, "get-supplies-v2",
-		url.Values{"authorizedNif": {nif}, "distributorCode": {"2"}}},
+		url.Values{"authorizedNif": {nif}, "distributorCode": {"2"}}, ""},
 	{"get_distributors_with_supplies", map[string]any{"authorizedNif": nif}, "get-distributors-with-supplies-v2",
-		url.Values{"authorizedNif": {nif}}},
+		url.Values{"authorizedNif": {nif}}, ""},
 	{"get_contract_detail", map[string]any{"cups": cups, "distributorCode": "2"}, "get-contract-detail-v2",
-		url.Values{"cups": {cups}, "distributorCode": {"2"}}},
+		url.Values{"cups": {cups}, "distributorCode": {"2"}}, ""},
 	{"get_consumption_data", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/02",
 		"measurementType": "1", "pointType": "5", "authorizedNif": nif}, "get-consumption-data-v2",
 		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/02"},
-			"measurementType": {"1"}, "pointType": {"5"}, "authorizedNif": {nif}}},
+			"measurementType": {"1"}, "pointType": {"5"}, "authorizedNif": {nif}}, ""},
+	{"get_consumption_summary", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/02",
+		"pointType": "5", "granularity": "month"}, "get-consumption-data-v2",
+		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/02"},
+			"measurementType": {"0"}, "pointType": {"5"}}, `{"granularity":"month","totals":[]}`},
 	{"get_max_power", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/01"}, "get-max-power-v2",
-		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/01"}}},
+		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/01"}}, ""},
 	{"get_reactive_data", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2025/12", "endDate": "2026/01"}, "get-reactive-data-v2",
-		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2025/12"}, "endDate": {"2026/01"}}},
-	{"get_groups", nil, "get-groups-v2", url.Values{}},
-	{"list_authorizations", map[string]any{"ownerNif": nif}, "list-authorization", url.Values{"ownerNif": {nif}}},
+		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2025/12"}, "endDate": {"2026/01"}}, ""},
 }
 
-func TestListToolsReturnsTheEightTools(t *testing.T) {
+func toolNames() map[string]bool {
+	names := map[string]bool{}
+	for _, c := range toolCases {
+		names[c.tool] = true
+	}
+	return names
+}
+
+func TestListToolsReturnsEveryTool(t *testing.T) {
 	_, client := newFake(t)
 	res, err := connect(t, client).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{}
-	for _, c := range toolCases {
-		want[c.tool] = true
-	}
+	want := toolNames()
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(res.Tools), len(want))
 	}
@@ -144,7 +155,11 @@ func TestEachToolCallsItsEndpoint(t *testing.T) {
 			if res.IsError {
 				t.Fatalf("tool error: %s", text(t, res))
 			}
-			if got, want := text(t, res), fmt.Sprintf(`{"endpoint":%q}`, c.endpoint); got != want {
+			want := c.result
+			if want == "" {
+				want = fmt.Sprintf(`{"endpoint":%q}`, c.endpoint)
+			}
+			if got := text(t, res); got != want {
 				t.Errorf("result = %s, want %s", got, want)
 			}
 			calls := fake.lastCalls()
@@ -221,7 +236,7 @@ func TestHTTPClientListsTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 8 {
-		t.Fatalf("got %d tools over HTTP, want 8", len(res.Tools))
+	if want := len(toolNames()); len(res.Tools) != want {
+		t.Fatalf("got %d tools over HTTP, want %d", len(res.Tools), want)
 	}
 }
