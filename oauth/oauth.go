@@ -23,7 +23,7 @@ const (
 	codeTTL      = 60 * time.Second
 	accessTTL    = time.Hour
 	refreshTTL   = 30 * 24 * time.Hour
-	refreshGrace = 30 * time.Second
+	refreshGrace = 2 * time.Minute // well over the 30 s Claude waits for a refresh
 	clientDocTTL = 5 * time.Minute // claude.ai serves its documents with max-age=300
 	maxBody      = 64 << 10        // request bodies and client metadata documents
 	maxState     = 1 << 10
@@ -89,7 +89,8 @@ type accessToken struct {
 type refreshToken struct {
 	fam     *family
 	expires time.Time
-	usedAt  time.Time // zero until it is first swapped
+	usedAt  time.Time
+	next    *tokenResponse // what the swap answered; nil until then
 }
 
 // New returns a server whose issuer is publicURL, an https origin, and whose

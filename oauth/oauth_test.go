@@ -491,20 +491,23 @@ func TestRefreshRetryWithinGrace(t *testing.T) {
 	h := newHarness(t)
 	_, refresh := h.tokens()
 	_, first := h.refreshWith(refresh)
-	h.clock = h.clock.Add(refreshGrace - time.Second)
-	status, retry := h.refreshWith(refresh) // as if the first response got lost
-	if status != http.StatusOK {
-		t.Fatalf("retry within the grace period = %d %v, want new tokens", status, retry)
-	}
-	for _, body := range []map[string]any{first, retry} {
-		if !h.valid(body["access_token"].(string)) {
-			t.Error("an access token from the retried refresh is not valid")
-		}
-		if status, b := h.refreshWith(body["refresh_token"].(string)); status != http.StatusOK {
-			t.Errorf("refresh with a token from the retried refresh = %d %v", status, b)
+	swapped := h.clock
+	// Claude waits 30 s for an answer before it retries, so a retry right
+	// after that, and one at the end of the grace period, both get it again.
+	for _, after := range []time.Duration{31 * time.Second, refreshGrace - time.Second} {
+		h.clock = swapped.Add(after)
+		status, retry := h.refreshWith(refresh)
+		if status != http.StatusOK || retry["access_token"] != first["access_token"] || retry["refresh_token"] != first["refresh_token"] {
+			t.Fatalf("retry %v after the swap = %d %v, want the first answer %v again", after, status, retry, first)
 		}
 	}
-	h.clock = h.clock.Add(time.Second) // the grace period counts from the first swap
+	if n := len(h.s.refresh); n != 2 {
+		t.Errorf("%d refresh tokens in memory after a retry, want 2", n)
+	}
+	if !h.valid(first["access_token"].(string)) {
+		t.Error("the access token from the retried refresh is not valid")
+	}
+	h.clock = swapped.Add(refreshGrace) // the grace period counts from the first swap
 	status, body := h.refreshWith(refresh)
 	wantError(t, status, body, "invalid_grant")
 }
