@@ -287,3 +287,34 @@ func TestLogsAndErrorsCarryNoSecretsOrPersonalData(t *testing.T) {
 		t.Errorf("log lacks the request path:\n%s", logs.String())
 	}
 }
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+	}))
+	t.Cleanup(other.Close)
+	redirect := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, status) }
+	}
+
+	// The login: a 307 would re-send the form with the password.
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+loginPath, redirect(http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(srv.URL, testUser, testPass, slog.New(slog.DiscardHandler))
+	var derr *Error
+	if _, err := c.Get(context.Background(), "get-supplies-v2", nil); !errors.As(err, &derr) || derr.Status != http.StatusTemporaryRedirect {
+		t.Errorf("login redirect: err = %v, want a 307 Datadis error", err)
+	}
+
+	// An API call: a 302 would forward the bearer token.
+	_, c = newFake(t, redirect(http.StatusFound))
+	if _, err := c.Get(context.Background(), "get-supplies-v2", nil); !errors.As(err, &derr) || derr.Status != http.StatusFound {
+		t.Errorf("API redirect: err = %v, want a 302 Datadis error", err)
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Fatalf("the redirect target got %d requests", n)
+	}
+}

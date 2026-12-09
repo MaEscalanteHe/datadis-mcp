@@ -58,8 +58,13 @@ func New(baseURL, username, password string, log *slog.Logger) *Client {
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		username: username,
 		password: password,
-		http:     &http.Client{Timeout: httpTimeout},
-		log:      log,
+		http: &http.Client{
+			Timeout: httpTimeout,
+			// A redirect would replay the password or the token to wherever it
+			// points; Datadis does not redirect, so any 3xx comes back as an error.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		log: log,
 	}
 }
 
