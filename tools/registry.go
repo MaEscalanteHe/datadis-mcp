@@ -66,19 +66,21 @@ type (
 		EndDate   yearMonth `json:"endDate" jsonschema:"End month, included, as YYYY/MM. Use the same month as startDate for a single month."`
 	}
 	point struct {
-		PointType pointType `json:"pointType" jsonschema:"Point type of the supply (1 to 5), as returned by get_supplies."`
+		PointType pointType `json:"pointType" jsonschema:"Point type of the supply (1 to 5) as a string, such as \"5\"; get_supplies returns it as a number."`
 	}
 )
 
 // Notes for the agent that it cannot work out from the schema. Behaviour
-// seen in calls to Datadis on 2026-12-09, with two exceptions: the date rules
-// other than the two-year limit come from the text of Datadis's 400 answer,
-// and the failure on a contract's first month comes from python-edata.
+// seen in calls to Datadis on 2026-12-09, with three exceptions: the date
+// rules other than the two-year limit come from the text of Datadis's 400
+// answer, the point types with quarter-hourly values come from its
+// documentation, and the failure on a contract's first month comes from
+// python-edata.
 const (
 	distributorCodes     = "Distributor codes: 1 Viesgo, 2 E-distribución, 3 E-redes, 4 ASEME, 5 UFD, 6 EOSA, 7 CIDE, 8 IDE."
 	noteDistributorError = " A 200 response may also carry distributorError entries. For distributors where the account has no supplies they can be ignored: code 15 or 10 (\"Error interno distribuidora\") or code 2 (the distributor cannot give data for that NIF). An entry for the supply's own distributor next to empty data means that distributor returned nothing for the request."
 	noteRangeLimits      = " Datadis answers 400 when a month is after the current one, when startDate is after endDate, or when startDate is more than two years back: the earliest accepted month is the first one that starts within the last two years." +
-		" Datadis answers 429 (\"Consulta ya realizada en las últimas 24 horas\") to the exact same query repeated within 24 hours. This server keeps every answer for 24 hours and serves a repeated query from that cache, marked with the time Datadis gave it; a repeat still gets 429 after a server restart, or when another client asked first." +
+		" Datadis answers 429 (\"Consulta ya realizada en las últimas 24 horas\") to the exact same query repeated within 24 hours; a different range is a different query and goes through. This server keeps every successful answer for 24 hours and serves a repeated query from that cache, marked with the time Datadis gave it; a repeat still gets 429 after a server restart, or when another client asked first." +
 		" Some distributors fail a range that includes the first month of a contract: if a multi-month range fails or comes back empty, ask month by month."
 )
 

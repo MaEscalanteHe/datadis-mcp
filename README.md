@@ -2,7 +2,7 @@
 
 An MCP server, written in Go, that gives an AI agent read access to the private API of [Datadis](https://datadis.es), the Spanish platform where electricity distributors publish consumption data. It is an unofficial project, not affiliated with Datadis.
 
-Most tools are passthroughs: they take the same parameters as the Datadis endpoint and return Datadis's JSON, compacted. `get_consumption_summary` adds up the hourly load curve into daily or monthly totals, which turns a month of hourly values (about 180 KB) into 4 KB or less.
+Most tools are passthroughs: they take the same parameters as the Datadis endpoint and return Datadis's JSON, compacted. `get_consumption_summary` adds up the hourly load curve into daily or monthly totals, which turns a month of hourly values (about 134 KB) into about 4.5 KB of daily totals or 200 bytes for the month.
 
 ## Tools
 
@@ -24,7 +24,7 @@ These come from calls to Datadis in December 2026:
 
 - Repeating the exact same query within 24 hours gets a 429. A different date range counts as a new query.
 - A range may not start more than two years back. Datadis's error message adds that it may not end after the current month or start after it ends.
-- One month of hourly consumption is about 720 rows and 180 KB of JSON.
+- One month of hourly consumption is about 720 rows: 180 KB of JSON as Datadis sends it, 134 KB once this server compacts it.
 
 The server keeps every successful answer in memory for 24 hours and serves a repeated query from there, with a note giving the time Datadis answered. The cache is lost on restart. While it lasts, a repeated query never reaches Datadis, `get_consumption_summary` and an hourly `get_consumption_data` share one query, and a call the client gave up on still fills the cache.
 

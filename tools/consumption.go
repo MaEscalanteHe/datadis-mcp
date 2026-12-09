@@ -25,9 +25,10 @@ func RegisterGetConsumptionData(server *mcp.Server, client *datadis.Client) {
 		Name: "get_consumption_data",
 		Description: "Returns the load curve of one supply for a range of months: consumed kWh per hour or per quarter hour, " +
 			"whether each value is real or estimated, and the surplus, generation and self-consumption kWh. " +
-			"Quarter-hourly values exist only for pointType 1 and 2, and also 3 with E-distribución (distributorCode 2); for other supplies Datadis returns an empty curve. " +
-			"One month of hourly values is about 720 rows and 180 KB, and quarter-hourly values are four times that, which can exceed what the client accepts. " +
-			"To read a long curve in parts, repeat the call with firstDay and lastDay: the server filters the cached answer without asking Datadis again. " +
+			"Datadis documents quarter-hourly values only for pointType 1 and 2, and also 3 with E-distribución (distributorCode 2); asked for them, a pointType 5 supply returned an empty curve. " +
+			"As returned here, hourly values take about 4.5 KB a day (134 KB a month) and quarter-hourly ones about 18 KB a day, which can exceed what the client accepts. " +
+			"To read a long curve in parts, repeat the call with firstDay and lastDay, about two weeks at a time for hourly values or four days for quarter-hourly ones: " +
+			"the server filters its cached answer without asking Datadis again. " +
 			"For daily or monthly totals use get_consumption_summary instead." +
 			noteRangeLimits + noteDistributorError,
 	}, func(ctx context.Context, in getConsumptionDataInput) (datadis.Response, error) {
