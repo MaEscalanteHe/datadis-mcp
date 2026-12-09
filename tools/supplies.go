@@ -10,8 +10,7 @@ type getSuppliesInput struct {
 	DistributorCode distributorCode `json:"distributorCode,omitempty" jsonschema:"Only list the supplies of this distributor, using a code from get_distributors_with_supplies."`
 }
 
-// RegisterGetSupplies adds get_supplies.
-func RegisterGetSupplies(server *mcp.Server, client *datadis.Client) {
+func registerGetSupplies(server *mcp.Server, client *datadis.Client) {
 	addTool[getSuppliesInput](server, client, &mcp.Tool{
 		Name: "get_supplies",
 		Description: "Lists the electricity supplies of the account, or of a person who authorized it. " +

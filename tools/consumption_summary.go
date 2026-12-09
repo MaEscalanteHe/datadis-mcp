@@ -18,8 +18,7 @@ type getConsumptionSummaryInput struct {
 	authorized
 }
 
-// RegisterGetConsumptionSummary adds get_consumption_summary.
-func RegisterGetConsumptionSummary(server *mcp.Server, client *datadis.Client) {
+func registerGetConsumptionSummary(server *mcp.Server, client *datadis.Client) {
 	register(server, &mcp.Tool{
 		Name: "get_consumption_summary",
 		Description: "Returns daily or monthly totals of one supply's consumption for a range of months: consumed, surplus, generated and self-consumed kWh, " +
@@ -112,7 +111,7 @@ func summarize(body []byte, g granularity) ([]byte, error) {
 	for _, t := range totals {
 		for _, sum := range t.fields() {
 			if *sum != nil {
-				**sum = math.Round(**sum*1000) / 1000 // Datadis reports watt-hours
+				**sum = math.Round(**sum*1000) / 1000 // Datadis's precision is the watt-hour; drop the float noise of the sums
 			}
 		}
 	}

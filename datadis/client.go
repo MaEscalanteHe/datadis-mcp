@@ -122,8 +122,6 @@ func (c *Client) cached(key, endpoint string) (Response, bool) {
 	return Response{Body: e.body, CachedAt: e.fetched}, ok
 }
 
-// fetch asks Datadis for one query. After a 401 it logs in again and retries
-// once.
 func (c *Client) fetch(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
 	token, err := c.currentToken(ctx, "")
 	if err != nil {

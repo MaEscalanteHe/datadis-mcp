@@ -11,9 +11,9 @@ import (
 
 // Config holds the server settings.
 type Config struct {
-	Username string // DATADIS_USERNAME, the account NIF
-	Password string // DATADIS_PASSWORD
-	Addr     string // MCP_ADDR, default 127.0.0.1:8080
+	Username string // the account NIF
+	Password string
+	Addr     string
 	LogLevel slog.Level
 }
 

@@ -11,8 +11,7 @@ type getReactiveDataInput struct {
 	authorized
 }
 
-// RegisterGetReactiveData adds get_reactive_data.
-func RegisterGetReactiveData(server *mcp.Server, client *datadis.Client) {
+func registerGetReactiveData(server *mcp.Server, client *datadis.Client) {
 	addTool[getReactiveDataInput](server, client, &mcp.Tool{
 		Name: "get_reactive_data",
 		Description: "Returns the reactive energy of one supply per month and tariff period (energy_p1 to energy_p6) for a range of months. " +

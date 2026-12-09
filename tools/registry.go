@@ -19,13 +19,13 @@ import (
 
 // RegisterTools adds every Datadis tool to server.
 func RegisterTools(server *mcp.Server, client *datadis.Client) {
-	RegisterGetSupplies(server, client)
-	RegisterGetDistributorsWithSupplies(server, client)
-	RegisterGetContractDetail(server, client)
-	RegisterGetConsumptionData(server, client)
-	RegisterGetConsumptionSummary(server, client)
-	RegisterGetMaxPower(server, client)
-	RegisterGetReactiveData(server, client)
+	registerGetSupplies(server, client)
+	registerGetDistributorsWithSupplies(server, client)
+	registerGetContractDetail(server, client)
+	registerGetConsumptionData(server, client)
+	registerGetConsumptionSummary(server, client)
+	registerGetMaxPower(server, client)
+	registerGetReactiveData(server, client)
 }
 
 // These types carry their own schemas, so the SDK rejects a malformed value
@@ -84,7 +84,6 @@ const (
 		" Some distributors fail a range that includes the first month of a contract: if a multi-month range fails or comes back empty, ask month by month."
 )
 
-// addTool registers a passthrough tool for endpoint, with In as its input.
 func addTool[In any](server *mcp.Server, client *datadis.Client, tool *mcp.Tool, endpoint string) {
 	register(server, tool, func(ctx context.Context, in In) (datadis.Response, error) {
 		params, err := queryParams(in)

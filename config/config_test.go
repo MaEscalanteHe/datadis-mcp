@@ -11,7 +11,7 @@ func TestCheckLoopback(t *testing.T) {
 		"0.0.0.0:8080":    false,
 		"192.168.1.5:80":  false,
 		"example.com:443": false,
-		"127.0.0.1":       false, // no port
+		"127.0.0.1":       false,
 	} {
 		if err := checkLoopback(addr); (err == nil) != wantOK {
 			t.Errorf("checkLoopback(%q) = %v, want ok=%v", addr, err, wantOK)

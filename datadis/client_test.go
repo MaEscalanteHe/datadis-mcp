@@ -81,7 +81,6 @@ func releaseOnCleanup(t *testing.T, gate chan struct{}) (release func()) {
 	return release
 }
 
-// waitFor polls cond for up to two seconds.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(2 * time.Second); !cond(); time.Sleep(time.Millisecond) {
@@ -91,7 +90,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 }
 
-// onlyToken accepts a single bearer token and answers 401 to any other.
 func onlyToken(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {

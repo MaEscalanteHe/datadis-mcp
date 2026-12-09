@@ -264,7 +264,6 @@ func callTool(t *testing.T, session *mcp.ClientSession, name string, args map[st
 	return res
 }
 
-// cacheNote returns the text of the note that marks a cached answer, or "".
 func cacheNote(t *testing.T, res *mcp.CallToolResult) string {
 	t.Helper()
 	switch len(res.Content) {

@@ -11,8 +11,7 @@ type getMaxPowerInput struct {
 	authorized
 }
 
-// RegisterGetMaxPower adds get_max_power.
-func RegisterGetMaxPower(server *mcp.Server, client *datadis.Client) {
+func registerGetMaxPower(server *mcp.Server, client *datadis.Client) {
 	addTool[getMaxPowerInput](server, client, &mcp.Tool{
 		Name: "get_max_power",
 		// The docs give maxPower both in kW and in W; real values are kW

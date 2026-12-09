@@ -19,8 +19,7 @@ type getConsumptionDataInput struct {
 	authorized
 }
 
-// RegisterGetConsumptionData adds get_consumption_data.
-func RegisterGetConsumptionData(server *mcp.Server, client *datadis.Client) {
+func registerGetConsumptionData(server *mcp.Server, client *datadis.Client) {
 	register(server, &mcp.Tool{
 		Name: "get_consumption_data",
 		Description: "Returns the load curve of one supply for a range of months: consumed kWh per hour or per quarter hour, " +

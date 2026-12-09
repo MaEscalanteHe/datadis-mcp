@@ -10,8 +10,7 @@ type getContractDetailInput struct {
 	authorized
 }
 
-// RegisterGetContractDetail adds get_contract_detail.
-func RegisterGetContractDetail(server *mcp.Server, client *datadis.Client) {
+func registerGetContractDetail(server *mcp.Server, client *datadis.Client) {
 	addTool[getContractDetailInput](server, client, &mcp.Tool{
 		Name: "get_contract_detail",
 		Description: "Returns the contracts of one supply: access tariff, contracted power per period in kW, power control mode, " +

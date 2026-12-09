@@ -34,7 +34,6 @@ func (q *queryCache) get(key string) (cacheEntry, bool) {
 	return e, true
 }
 
-// put stores body under key and drops the entries that have expired.
 func (q *queryCache) put(key string, body []byte) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

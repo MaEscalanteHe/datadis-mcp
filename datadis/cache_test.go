@@ -81,7 +81,6 @@ func TestErrorsAreNotCached(t *testing.T) {
 	}
 }
 
-// gatedAPI answers ok once gate is closed.
 func gatedAPI(gate <-chan struct{}) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		<-gate
