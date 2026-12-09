@@ -148,18 +148,18 @@ func (c *Client) fetch(ctx context.Context, endpoint string, params url.Values) 
 // currentToken returns the shared token, logging in when there is none or
 // when it is still the stale one that Datadis just rejected. Concurrent
 // callers share one login attempt and its outcome, failure included, so a
-// wrong password costs one attempt and not one per call. A caller stops
-// waiting when its ctx ends, but the login goes on for the others.
+// wrong password costs one attempt and not one per call. ctx never ends early
+// here: Get runs every fetch without cancellation, and the HTTP client's
+// timeout bounds the login.
 func (c *Client) currentToken(ctx context.Context, stale string) (string, error) {
 	if token := c.storedToken(); token != "" && token != stale {
 		return token, nil
 	}
-	result := c.logins.DoChan("login", func() (any, error) {
+	token, err, _ := c.logins.Do("login", func() (any, error) {
 		if token := c.storedToken(); token != "" && token != stale {
 			return token, nil // a login finished while this one was starting
 		}
-		// The HTTP client's timeout bounds the login.
-		token, err := c.login(context.WithoutCancel(ctx))
+		token, err := c.login(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -168,15 +168,10 @@ func (c *Client) currentToken(ctx context.Context, stale string) (string, error)
 		c.mu.Unlock()
 		return token, nil
 	})
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case r := <-result:
-		if r.Err != nil {
-			return "", r.Err
-		}
-		return r.Val.(string), nil
+	if err != nil {
+		return "", err
 	}
+	return token.(string), nil
 }
 
 func (c *Client) storedToken() string {
