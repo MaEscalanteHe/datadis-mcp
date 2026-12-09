@@ -62,6 +62,10 @@ func (h *harness) serveDoc(w http.ResponseWriter, r *http.Request) {
 	case "/code":
 	case "/web":
 		doc["redirect_uris"] = []string{webCallback}
+	case "/ipv6":
+		doc["redirect_uris"] = []string{"http://[::1]/callback"}
+	case "/https-loopback":
+		doc["redirect_uris"] = []string{"https://127.0.0.1/callback"}
 	case "/other-id":
 		doc["client_id"] = h.docs + "/code"
 	case "/secret":
@@ -259,6 +263,23 @@ func TestFlowAndRefresh(t *testing.T) {
 	}
 }
 
+func TestFormNamesClientAndRedirect(t *testing.T) {
+	h := newHarness(t)
+	p := h.authParams()
+	p.Set("client_id", h.docs+"/web")
+	p.Set("redirect_uri", webCallback)
+	body := h.do("GET", "/authorize?"+p.Encode(), nil).Body.String()
+	for _, want := range []string{
+		"<strong>" + h.s.ClientHost + "</strong>",
+		"<strong>claude.ai</strong>",
+		"Continue only if you have just started connecting from Claude yourself.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the sign-in form lacks %q", want)
+		}
+	}
+}
+
 func TestWrongVerifier(t *testing.T) {
 	h := newHarness(t)
 	form := h.exchangeForm(h.code(h.authParams()))
@@ -357,6 +378,9 @@ func TestRedirectURIs(t *testing.T) {
 		{"/code", "http://127.0.0.1:1234/other", false},
 		{"/code", "https://127.0.0.1:1234/callback", false},
 		{"/code", "http://192.168.1.5:1234/callback", false},
+		{"/ipv6", "http://[::1]:1234/callback", true},
+		{"/https-loopback", "https://127.0.0.1/callback", true},
+		{"/https-loopback", "https://127.0.0.1:1234/callback", false}, // any port is only for http
 		{"/web", webCallback, true},
 		{"/web", webCallback + "/", false},
 		{"/web", "https://claude.ai:8443/api/mcp/auth_callback", false}, // ports only vary on loopback

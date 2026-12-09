@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -387,7 +389,8 @@ func TestOAuthGuardsMCP(t *testing.T) {
 }
 
 // TestOAuthToolCall connects the SDK's own OAuth client, which finds the
-// servers from the 401, signs in through the form and calls a tool.
+// servers from the 401, signs in through the form and calls a tool. The
+// public host is served on loopback, as behind a proxy on the same machine.
 func TestOAuthToolCall(t *testing.T) {
 	fake, client := newFake(t)
 	var docs *httptest.Server
@@ -399,16 +402,19 @@ func TestOAuthToolCall(t *testing.T) {
 		})
 	}))
 	t.Cleanup(docs.Close)
-	// The public URL is the test server's own, known once it runs.
-	var handler http.Handler
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
-	t.Cleanup(srv.Close)
-	as := oauth.New(srv.URL, ownerPassword, discard)
+	as := oauth.New(publicURL, ownerPassword, discard)
 	as.ClientHost = strings.TrimPrefix(docs.URL, "https://")
 	as.HTTPClient.Transport = docs.Client().Transport
-	handler = logRequests(discard, newHandler(client, srv.URL, as, discard))
+	srv := httptest.NewTLSServer(logRequests(discard, newHandler(client, publicURL, as, discard)))
+	t.Cleanup(srv.Close)
+	// Requests for the public host reach srv, whose certificate covers *.example.com.
+	transport := srv.Client().Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	httpClient := &http.Client{Transport: transport}
 
-	browser := *srv.Client()
+	browser := *httpClient
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	signIn := func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
 		resp, err := browser.Get(args.URL)
@@ -421,7 +427,7 @@ func TestOAuthToolCall(t *testing.T) {
 		if m == nil {
 			return nil, fmt.Errorf("no sign-in form: %d %s", resp.StatusCode, body)
 		}
-		resp, err = browser.PostForm(srv.URL+"/authorize", url.Values{"request": {string(m[1])}, "password": {ownerPassword}})
+		resp, err = browser.PostForm(publicURL+"/authorize", url.Values{"request": {string(m[1])}, "password": {ownerPassword}})
 		if err != nil {
 			return nil, err
 		}
@@ -436,7 +442,7 @@ func TestOAuthToolCall(t *testing.T) {
 		ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: docs.URL + "/client"},
 		RedirectURL:                    "http://127.0.0.1:53682/callback",
 		AuthorizationCodeFetcher:       signIn,
-		Client:                         srv.Client(),
+		Client:                         httpClient,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +450,7 @@ func TestOAuthToolCall(t *testing.T) {
 
 	ctx := context.Background()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).
-		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: srv.Client(), OAuthHandler: oauthClient}, nil)
+		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: publicURL + "/mcp", HTTPClient: httpClient, OAuthHandler: oauthClient}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,6 +461,15 @@ func TestOAuthToolCall(t *testing.T) {
 	}
 	if res.IsError || len(fake.lastCalls()) != 1 {
 		t.Fatalf("tool result %s, Datadis calls %v; want one call", text(t, res), fake.lastCalls())
+	}
+}
+
+func TestRequestLogLeavesQueryOut(t *testing.T) {
+	var buf bytes.Buffer
+	h := logRequests(slog.New(slog.NewTextHandler(&buf, nil)), http.NotFoundHandler())
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/callback?code=made-up-code", nil))
+	if strings.Contains(buf.String(), "made-up-code") || !strings.Contains(buf.String(), "path=/callback") {
+		t.Errorf("request log = %q, want the path without the query", buf.String())
 	}
 }
 
