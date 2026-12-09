@@ -1,0 +1,112 @@
+package oauth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+type tokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int    `json:"expires_in"`
+	RefreshToken string `json:"refresh_token"`
+}
+
+// tokenError is an RFC 6749 error response.
+type tokenError struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description,omitempty"`
+}
+
+// token serves the authorization_code and refresh_token grants.
+func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil {
+		writeJSON(w, http.StatusBadRequest, tokenError{"invalid_request", "the body must be a form of at most 64 KB"})
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	var res *tokenResponse
+	var fail *tokenError
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		res, fail = s.exchangeCode(now, r.PostForm)
+	case "refresh_token":
+		res, fail = s.rotate(now, r.PostForm)
+	default:
+		fail = &tokenError{"unsupported_grant_type", "grant_type must be authorization_code or refresh_token"}
+	}
+	s.prune(now)
+	s.mu.Unlock()
+	if fail != nil {
+		writeJSON(w, http.StatusBadRequest, fail)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// exchangeCode checks a code against its authorization request. The caller
+// holds s.mu.
+func (s *Server) exchangeCode(now time.Time, f url.Values) (*tokenResponse, *tokenError) {
+	c, ok := s.codes[f.Get("code")]
+	delete(s.codes, f.Get("code")) // a code works once, whatever the outcome
+	switch {
+	case !ok || !now.Before(c.expires):
+		return nil, &tokenError{"invalid_grant", "unknown, used or expired code"}
+	case f.Get("client_id") != c.clientID || f.Get("redirect_uri") != c.redirectURI:
+		return nil, &tokenError{"invalid_grant", "client_id or redirect_uri differs from the authorization request"}
+	case f.Get("resource") != s.resource:
+		return nil, &tokenError{"invalid_target", "resource must be " + s.resource}
+	case !pkceMatches(f.Get("code_verifier"), c.challenge):
+		return nil, &tokenError{"invalid_grant", "code_verifier does not match code_challenge"}
+	}
+	return s.issue(now, &family{resource: c.resource}), nil
+}
+
+// rotate swaps a refresh token for new tokens. Reusing a swapped one revokes
+// its whole family. The caller holds s.mu.
+func (s *Server) rotate(now time.Time, f url.Values) (*tokenResponse, *tokenError) {
+	t, ok := s.refresh[f.Get("refresh_token")]
+	switch {
+	case !ok || !now.Before(t.expires) || t.fam.revoked:
+		return nil, &tokenError{"invalid_grant", "unknown, expired or revoked refresh token"}
+	case t.used:
+		t.fam.revoked = true
+		return nil, &tokenError{"invalid_grant", "refresh token already used: every token of this sign-in is revoked"}
+	}
+	t.used = true
+	return s.issue(now, t.fam), nil
+}
+
+// issue creates an access and a refresh token in fam. The caller holds s.mu.
+func (s *Server) issue(now time.Time, fam *family) *tokenResponse {
+	access, refresh := rand.Text(), rand.Text()
+	s.access[access] = &accessToken{fam: fam, expires: now.Add(accessTTL)}
+	s.refresh[refresh] = &refreshToken{fam: fam, expires: now.Add(refreshTTL)}
+	return &tokenResponse{
+		AccessToken:  access,
+		TokenType:    "Bearer",
+		ExpiresIn:    int(accessTTL.Seconds()),
+		RefreshToken: refresh,
+	}
+}
+
+func pkceMatches(verifier, challenge string) bool {
+	sum := sha256.Sum256([]byte(verifier))
+	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
