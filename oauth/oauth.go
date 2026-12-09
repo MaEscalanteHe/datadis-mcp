@@ -24,8 +24,8 @@ const (
 	accessTTL    = time.Hour
 	refreshTTL   = 30 * 24 * time.Hour
 	refreshGrace = 30 * time.Second
-	clientDocTTL = 24 * time.Hour // shortcut: Claude's docs set no cache lifetime for CIMDs, revisit if one appears
-	maxBody      = 64 << 10       // request bodies and client metadata documents
+	clientDocTTL = 5 * time.Minute // claude.ai serves its documents with max-age=300
+	maxBody      = 64 << 10        // request bodies and client metadata documents
 )
 
 // Server is the authorization server. Mount its routes with Register and check
