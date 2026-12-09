@@ -11,12 +11,12 @@ Most tools are passthroughs: they take the same parameters as the Datadis endpoi
 | `get_supplies` | `get-supplies-v2` | `authorizedNif?`, `distributorCode?` |
 | `get_distributors_with_supplies` | `get-distributors-with-supplies-v2` | `authorizedNif?` |
 | `get_contract_detail` | `get-contract-detail-v2` | `cups`, `distributorCode`, `authorizedNif?` |
-| `get_consumption_data` | `get-consumption-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `measurementType`, `pointType`, `authorizedNif?` |
+| `get_consumption_data` | `get-consumption-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `measurementType`, `pointType`, `firstDay?`, `lastDay?`, `authorizedNif?` |
 | `get_consumption_summary` | `get-consumption-data-v2`, hourly | `cups`, `distributorCode`, `startDate`, `endDate`, `pointType`, `granularity` (`day` or `month`), `authorizedNif?` |
 | `get_max_power` | `get-max-power-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
 | `get_reactive_data` | `get-reactive-data-v2` | `cups`, `distributorCode`, `startDate`, `endDate`, `authorizedNif?` |
 
-Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). Before calling Datadis, the server rejects malformed months, unknown distributor codes, point types and measurement types, and an empty CUPS. It leaves out the endpoints that create, cancel or delete data, and `get-groups-v2` and `list-authorization`, which answer 403 to personal accounts.
+Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). `firstDay` and `lastDay` (`YYYY/MM/DD`) are not sent to Datadis: the server uses them to return part of the curve, so an agent can read a month in pieces small enough for its client, all from one cached answer. Before calling Datadis, the server rejects malformed months, unknown distributor codes, point types and measurement types, and an empty CUPS. It leaves out the endpoints that create, cancel or delete data, and `get-groups-v2` and `list-authorization`, which answer 403 to personal accounts.
 
 ## Datadis limits
 

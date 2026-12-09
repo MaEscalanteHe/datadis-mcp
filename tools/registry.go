@@ -38,6 +38,7 @@ type (
 	distributorCode string
 	pointType       string
 	cupsCode        string
+	day             string
 )
 
 var schemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
@@ -47,6 +48,7 @@ var schemaOptions = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonsc
 	reflect.TypeFor[distributorCode](): {Type: "string", Enum: []any{"1", "2", "3", "4", "5", "6", "7", "8"}},
 	reflect.TypeFor[pointType]():       {Type: "string", Enum: []any{"1", "2", "3", "4", "5"}},
 	reflect.TypeFor[cupsCode]():        {Type: "string", MinLength: jsonschema.Ptr(1)},
+	reflect.TypeFor[day]():             {Type: "string", Pattern: `^\d{4}/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])$`},
 }}
 
 // Parameter groups shared by several tools. A field without omitempty is
@@ -88,17 +90,20 @@ func addTool[In any](server *mcp.Server, client *datadis.Client, tool *mcp.Tool,
 			return datadis.Response{}, err
 		}
 		resp, err := client.Get(ctx, endpoint, params)
-		if err != nil {
-			return resp, err
-		}
-		// Datadis indents its JSON: compacting it saves the agent about a
-		// quarter of the tokens. The cached body is shared, so compact a copy.
-		var compact bytes.Buffer
-		if json.Compact(&compact, resp.Body) == nil {
-			resp.Body = compact.Bytes()
-		}
-		return resp, nil
+		resp.Body = compactJSON(resp.Body)
+		return resp, err
 	})
+}
+
+// compactJSON drops the indentation Datadis adds, about a quarter of the
+// agent's tokens. It writes a copy, since cached bodies are shared, and returns
+// body as it is when it is not JSON.
+func compactJSON(body []byte) []byte {
+	var compact bytes.Buffer
+	if json.Compact(&compact, body) != nil {
+		return body
+	}
+	return compact.Bytes()
 }
 
 // register adds a tool whose input schema comes from In and whose result is

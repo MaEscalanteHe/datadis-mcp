@@ -109,6 +109,10 @@ var toolCases = []struct {
 		"measurementType": "1", "pointType": "5", "authorizedNif": nif}, "get-consumption-data-v2",
 		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/02"},
 			"measurementType": {"1"}, "pointType": {"5"}, "authorizedNif": {nif}}, ""},
+	{"get_consumption_data", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/01",
+		"measurementType": "0", "pointType": "5", "firstDay": "2026/01/10", "lastDay": "2026/01/20"}, "get-consumption-data-v2",
+		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/01"},
+			"measurementType": {"0"}, "pointType": {"5"}}, ""},
 	{"get_consumption_summary", map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/02",
 		"pointType": "5", "granularity": "month"}, "get-consumption-data-v2",
 		url.Values{"cups": {cups}, "distributorCode": {"2"}, "startDate": {"2026/01"}, "endDate": {"2026/02"},
@@ -194,6 +198,8 @@ func TestInvalidArgumentsNeverReachDatadis(t *testing.T) {
 		"empty cups":          {"cups": ""},
 		"distributor code 9":  {"distributorCode": "9"},
 		"point type 6":        {"pointType": "6"},
+		"firstDay as a month": {"firstDay": "2026/01"},
+		"lastDay 32":          {"lastDay": "2026/01/32"},
 		"missing cups":        {"cups": nil},
 		"pointType as number": {"pointType": 5},
 	} {
@@ -301,6 +307,22 @@ func TestSummaryAndHourlyCurveShareOneQuery(t *testing.T) {
 	args["measurementType"] = "0"
 	if note := cacheNote(t, callTool(t, session, "get_consumption_data", args)); note == "" {
 		t.Error("the hourly curve did not come from the cache")
+	}
+	if calls := fake.lastCalls(); len(calls) != 1 {
+		t.Errorf("Datadis got %v, want one call", calls)
+	}
+}
+
+func TestCurveReadInPartsAsksDatadisOnce(t *testing.T) {
+	fake, client := newFake(t)
+	session := connect(t, client)
+	args := map[string]any{"cups": cups, "distributorCode": "2", "startDate": "2026/01", "endDate": "2026/01",
+		"measurementType": "0", "pointType": "5", "lastDay": "2026/01/15"}
+	callTool(t, session, "get_consumption_data", args)
+	delete(args, "lastDay")
+	args["firstDay"] = "2026/01/16"
+	if note := cacheNote(t, callTool(t, session, "get_consumption_data", args)); note == "" {
+		t.Error("the second part did not come from the cache")
 	}
 	if calls := fake.lastCalls(); len(calls) != 1 {
 		t.Errorf("Datadis got %v, want one call", calls)
