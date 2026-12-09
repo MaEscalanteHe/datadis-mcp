@@ -1,6 +1,7 @@
 package datadis
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,7 +44,8 @@ func newGatedFake(t *testing.T, gate <-chan struct{}, api http.HandlerFunc) (*fa
 		if gate != nil {
 			<-gate
 		}
-		if r.FormValue("username") != testUser || r.FormValue("password") != testPass {
+		// PostFormValue ignores the URL, where the password must never go.
+		if r.URL.RawQuery != "" || r.PostFormValue("username") != testUser || r.PostFormValue("password") != testPass {
 			http.Error(w, "Bad credentials", http.StatusInternalServerError)
 			return
 		}
@@ -242,5 +245,45 @@ func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
 	}
 	if got := f.attempts.Load(); got != 1 {
 		t.Fatalf("login attempts = %d, want 1", got)
+	}
+}
+
+func TestLogsAndErrorsCarryNoSecretsOrPersonalData(t *testing.T) {
+	const cups, nif = "ES0000000000000002CD", "22222222J"
+	var failing atomic.Bool
+	_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		if !failing.Load() {
+			ok(w, r)
+			return
+		}
+		// Drop the connection to make the client report a transport error.
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	})
+	var logs bytes.Buffer
+	c.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	params := url.Values{"cups": {cups}, "authorizedNif": {nif}}
+	if _, err := c.Get(context.Background(), "get-supplies-v2", params); err != nil {
+		t.Fatal(err)
+	}
+	failing.Store(true)
+	_, err := c.Get(context.Background(), "get-supplies-v2", params)
+	if err == nil {
+		t.Fatal("call over a dropped connection succeeded")
+	}
+	for _, secret := range []string{cups, nif, testUser, testPass, "token-1", "?"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("log contains %q:\n%s", secret, logs.String())
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error contains %q: %v", secret, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "path=/api-private/api/get-supplies-v2") {
+		t.Errorf("log lacks the request path:\n%s", logs.String())
 	}
 }
