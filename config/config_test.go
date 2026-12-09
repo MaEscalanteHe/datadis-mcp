@@ -5,7 +5,7 @@ import "testing"
 func TestCheckLoopback(t *testing.T) {
 	for addr, wantOK := range map[string]bool{
 		"127.0.0.1:8080":  true,
-		"localhost:8080":  true,
+		"localhost:8080":  false, // a name can resolve anywhere
 		"[::1]:8080":      true,
 		":8080":           false,
 		"0.0.0.0:8080":    false,

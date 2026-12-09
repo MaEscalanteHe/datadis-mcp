@@ -32,7 +32,7 @@ These were checked against Datadis in December 2026:
 |---|---|---|
 | `DATADIS_USERNAME` | required | NIF of the Datadis account |
 | `DATADIS_PASSWORD` | required | Password of the Datadis account |
-| `MCP_ADDR` | `127.0.0.1:8080` | Listen address; only loopback addresses are accepted |
+| `MCP_ADDR` | `127.0.0.1:8080` | Listen address; only loopback IP addresses such as `127.0.0.1` or `[::1]` are accepted |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
 Logs record the method, path, status and duration of each Datadis request. They never include the query string (NIFs and CUPS), the password or the token.
@@ -50,7 +50,7 @@ The server answers at `http://127.0.0.1:8080/mcp`. To use it from Claude Code:
 claude mcp add --transport http datadis http://127.0.0.1:8080/mcp
 ```
 
-The server has no authentication yet, which is why it refuses to listen on anything but a loopback address: anyone who reaches the port could read the account's data.
+The server has no authentication yet, which is why it refuses to listen on anything but a loopback IP address: anyone who reaches the port could read the account's data.
 
 ## Development
 

@@ -38,14 +38,15 @@ func Load() (Config, error) {
 
 // checkLoopback refuses any address reachable from outside the machine: the
 // server has no authentication yet, so anyone reaching the port could read the
-// account's data.
+// account's data. Host names are refused too, since even "localhost" can
+// resolve to another address.
 func checkLoopback(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("MCP_ADDR: %w", err)
 	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		return fmt.Errorf("MCP_ADDR %q: the server only listens on a loopback address until it has authentication", addr)
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("MCP_ADDR %q: the server only listens on a loopback IP address, such as 127.0.0.1, until it has authentication", addr)
 	}
 	return nil
 }
