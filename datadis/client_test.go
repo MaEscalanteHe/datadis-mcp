@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const (
@@ -19,17 +20,28 @@ const (
 )
 
 // fakeDatadis issues tokens "token-1", "token-2", ... and answers the API
-// with api, counting logins and API calls.
+// with api, counting login attempts, issued tokens and API calls.
 type fakeDatadis struct {
-	logins atomic.Int32
-	calls  atomic.Int32
+	attempts atomic.Int32
+	logins   atomic.Int32
+	calls    atomic.Int32
 }
 
 func newFake(t *testing.T, api http.HandlerFunc) (*fakeDatadis, *Client) {
 	t.Helper()
+	return newGatedFake(t, nil, api)
+}
+
+// newGatedFake holds every login until gate is closed, when gate is not nil.
+func newGatedFake(t *testing.T, gate <-chan struct{}, api http.HandlerFunc) (*fakeDatadis, *Client) {
+	t.Helper()
 	f := &fakeDatadis{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+loginPath, func(w http.ResponseWriter, r *http.Request) {
+		f.attempts.Add(1)
+		if gate != nil {
+			<-gate
+		}
 		if r.FormValue("username") != testUser || r.FormValue("password") != testPass {
 			http.Error(w, "Bad credentials", http.StatusInternalServerError)
 			return
@@ -50,6 +62,16 @@ func newFake(t *testing.T, api http.HandlerFunc) (*fakeDatadis, *Client) {
 }
 
 func ok(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"ok":true}`) }
+
+// waitFor polls cond for up to two seconds.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); !cond(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in 2s")
+		}
+	}
+}
 
 // onlyToken accepts a single bearer token and answers 401 to any other.
 func onlyToken(token string) http.HandlerFunc {
@@ -154,5 +176,71 @@ func TestDatadisErrorKeepsStatusAndBody(t *testing.T) {
 	var derr *Error
 	if !errors.As(err, &derr) || derr.Status != http.StatusBadRequest || derr.Body != "fecha no válida\n" {
 		t.Fatalf("err = %#v, want status 400 with the fake's body", err)
+	}
+}
+
+func TestFailedLoginIsSharedByConcurrentCalls(t *testing.T) {
+	gate := make(chan struct{})
+	f, c := newGatedFake(t, gate, ok)
+	c.password = "wrong"
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			var derr *Error
+			if _, err := c.Get(context.Background(), "get-supplies-v2", nil); !errors.As(err, &derr) || derr.Status != http.StatusInternalServerError {
+				t.Errorf("err = %v, want the login's 500", err)
+			}
+		})
+	}
+	waitFor(t, func() bool { return f.attempts.Load() == 1 })
+	time.Sleep(100 * time.Millisecond) // let the other calls join the attempt in flight
+	close(gate)
+	wg.Wait()
+	if got := f.attempts.Load(); got != 1 {
+		t.Fatalf("login attempts = %d, want 1", got)
+	}
+}
+
+func TestCancelledCallersDoNotWaitForOrAbortTheLogin(t *testing.T) {
+	gate := make(chan struct{})
+	f, c := newGatedFake(t, gate, ok)
+	call := func(ctx context.Context) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.Get(ctx, "get-supplies-v2", nil)
+			done <- err
+		}()
+		return done
+	}
+	starterCtx, cancelStarter := context.WithCancel(context.Background())
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	starter := call(starterCtx) // starts the login
+	waitFor(t, func() bool { return f.attempts.Load() == 1 })
+	waiter := call(waiterCtx)
+	patient := call(context.Background())
+	time.Sleep(100 * time.Millisecond) // let both join the login in flight
+
+	// Cancel the waiter first, so the starter's cancellation cannot free it.
+	for _, c := range []struct {
+		name   string
+		cancel context.CancelFunc
+		done   <-chan error
+	}{{"waiter", cancelWaiter, waiter}, {"starter", cancelStarter, starter}} {
+		c.cancel()
+		select {
+		case err := <-c.done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: err = %v, want context.Canceled", c.name, err)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("%s kept waiting for the login after its context ended", c.name)
+		}
+	}
+	close(gate)
+	if err := <-patient; err != nil {
+		t.Fatalf("patient caller: %v", err)
+	}
+	if got := f.attempts.Load(); got != 1 {
+		t.Fatalf("login attempts = %d, want 1", got)
 	}
 }

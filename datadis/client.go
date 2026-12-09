@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // DefaultBaseURL hosts both the login endpoint and the private API.
@@ -45,8 +47,9 @@ type Client struct {
 	http     *http.Client
 	log      *slog.Logger
 
-	mu    sync.Mutex
-	token string
+	logins singleflight.Group
+	mu     sync.Mutex
+	token  string
 }
 
 // New returns a client for the Datadis instance at baseURL.
@@ -85,16 +88,48 @@ func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) ([
 }
 
 // currentToken returns the shared token, logging in when there is none or
-// when it is still the stale one that Datadis just rejected. The login answers
-// with the bare JWT as text/plain, valid for 24 hours. Holding the lock
-// during the login makes concurrent callers wait for it instead of starting
-// their own.
+// when it is still the stale one that Datadis just rejected. Concurrent
+// callers share one login attempt and its outcome, failure included, so a
+// wrong password costs one attempt and not one per call. A caller stops
+// waiting when its ctx ends, but the login goes on for the others.
 func (c *Client) currentToken(ctx context.Context, stale string) (string, error) {
+	if token := c.storedToken(); token != "" && token != stale {
+		return token, nil
+	}
+	result := c.logins.DoChan("login", func() (any, error) {
+		if token := c.storedToken(); token != "" && token != stale {
+			return token, nil // a login finished while this one was starting
+		}
+		// The HTTP client's timeout bounds the login.
+		token, err := c.login(context.WithoutCancel(ctx))
+		if err != nil {
+			return "", err
+		}
+		c.mu.Lock()
+		c.token = token
+		c.mu.Unlock()
+		return token, nil
+	})
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return "", r.Err
+		}
+		return r.Val.(string), nil
+	}
+}
+
+func (c *Client) storedToken() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token != "" && c.token != stale {
-		return c.token, nil
-	}
+	return c.token
+}
+
+// login asks Datadis for a token: the bare JWT as text/plain, valid for 24
+// hours.
+func (c *Client) login(ctx context.Context) (string, error) {
 	form := url.Values{"username": {c.username}, "password": {c.password}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+loginPath, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -112,7 +147,6 @@ func (c *Client) currentToken(ctx context.Context, stale string) (string, error)
 	if token == "" {
 		return "", errors.New("datadis: login returned an empty token")
 	}
-	c.token = token
 	return token, nil
 }
 
