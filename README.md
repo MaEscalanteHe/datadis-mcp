@@ -20,10 +20,10 @@ Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `
 
 ## Datadis limits
 
-These were checked against Datadis in December 2026:
+These come from calls to Datadis in December 2026:
 
 - Repeating the exact same query within 24 hours gets a 429. A different date range counts as a new query.
-- A range may not start more than two years back, end after the current month, or start after it ends.
+- A range may not start more than two years back. Datadis's error message adds that it may not end after the current month or start after it ends.
 - One month of hourly consumption is about 720 rows and 180 KB of JSON.
 
 ## Configuration
