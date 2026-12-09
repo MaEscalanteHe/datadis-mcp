@@ -19,6 +19,15 @@ Every tool is a passthrough: it takes the same parameters as the Datadis endpoin
 
 Dates are months in `YYYY/MM` form, and `measurementType` is `"0"` (hourly) or `"1"` (quarter-hourly). The server rejects malformed arguments before they reach Datadis, and leaves out the endpoints that create, cancel or delete data.
 
+## Datadis limits
+
+These were checked against Datadis in December 2026:
+
+- Repeating the exact same query within 24 hours gets a 429. A different date range counts as a new query.
+- A range may not start more than two years back, end after the current month, or start after it ends.
+- One month of hourly consumption is about 720 rows and 180 KB of JSON.
+- A personal account gets 403 from `get_groups` and `list_authorizations`.
+
 ## Configuration
 
 | Variable | Default | Meaning |

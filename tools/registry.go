@@ -51,15 +51,19 @@ type (
 	}
 	monthRange struct {
 		StartDate yearMonth `json:"startDate" jsonschema:"Start month, as YYYY/MM."`
-		EndDate   yearMonth `json:"endDate" jsonschema:"End month, as YYYY/MM."`
+		EndDate   yearMonth `json:"endDate" jsonschema:"End month, included, as YYYY/MM. Use the same month as startDate for a single month."`
 	}
 )
 
-// Notes for the agent that it cannot work out from the schema.
+// Notes for the agent that it cannot work out from the schema. Behaviour
+// checked against Datadis on 2026-12-09, except the failure on a contract's
+// first month, which comes from python-edata.
 const (
 	distributorCodes     = "Distributor codes: 1 Viesgo, 2 E-distribución, 3 E-redes, 4 ASEME, 5 UFD, 6 EOSA, 7 CIDE, 8 IDE."
-	noteDistributorError = " A successful response may also list distributorError entries for distributors where the account has no supplies (such as code 15, \"Error interno distribuidora\"): they are informational and the call still worked."
-	noteRangeLimits      = " Datadis rejects ranges that start more than two years ago. Some distributors fail a range that includes the first month of a contract: if a multi-month range errors or comes back empty, ask month by month. Datadis may answer 429 to a query repeated within 24 hours, so reuse earlier results instead of asking again."
+	noteDistributorError = " A 200 response may also carry distributorError entries. For distributors where the account has no supplies they can be ignored: code 15 (\"Error interno distribuidora\") or code 2 (the distributor cannot give data for that NIF). An entry for the supply's own distributor next to empty data means that distributor returned nothing for the request."
+	noteRangeLimits      = " Datadis answers 400 when a month is after the current one, when startDate is after endDate, or when startDate is more than two years back: the earliest accepted month is the first one that starts within the last two years." +
+		" It answers 429 (\"Consulta ya realizada en las últimas 24 horas\") to the exact same query repeated within 24 hours, so reuse earlier results; a different range counts as a different query." +
+		" Some distributors fail a range that includes the first month of a contract: if a multi-month range fails or comes back empty, ask month by month."
 )
 
 // addTool registers a passthrough tool for endpoint, with In as its input.

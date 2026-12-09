@@ -15,8 +15,10 @@ type getMaxPowerInput struct {
 func RegisterGetMaxPower(server *mcp.Server, client *datadis.Client) {
 	addTool[getMaxPowerInput](server, client, &mcp.Tool{
 		Name: "get_max_power",
-		Description: "Returns the highest power demanded by one supply in each tariff period of a range of months, " +
-			"with the date and time it happened. Datadis's documentation gives the unit of maxPower both as kW and as W." +
+		// The docs give maxPower both in kW and in W; real values are kW
+		// (checked against a 5 kW contract on 2026-12-09).
+		Description: "Returns the highest power demanded by one supply, in kW, in each tariff period of a range of months, " +
+			"with the date and time it happened." +
 			noteRangeLimits + noteDistributorError,
 	}, "get-max-power-v2")
 }

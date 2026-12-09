@@ -20,12 +20,13 @@ const DefaultBaseURL = "https://datadis.es"
 const (
 	loginPath = "/nikola-auth/tokens/login"
 	apiPath   = "/api-private/api/"
-	// Datadis is slow: some queries take well over a minute.
+	// Generous on purpose: the slowest call measured on 2026-12-09 took 8 s;
+	// python-edata uses the same timeout.
 	httpTimeout = 3 * time.Minute
 )
 
 // Error is a non-200 answer from Datadis. Wrong credentials arrive as a 500
-// whose body says "Bad credentials".
+// with a JSON body whose message is "Bad credentials".
 type Error struct {
 	Status int
 	Body   string
@@ -84,7 +85,8 @@ func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) ([
 }
 
 // currentToken returns the shared token, logging in when there is none or
-// when it is still the stale one that Datadis just rejected. Holding the lock
+// when it is still the stale one that Datadis just rejected. The login answers
+// with the bare JWT as text/plain, valid for 24 hours. Holding the lock
 // during the login makes concurrent callers wait for it instead of starting
 // their own.
 func (c *Client) currentToken(ctx context.Context, stale string) (string, error) {
