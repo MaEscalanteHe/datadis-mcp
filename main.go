@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -38,12 +39,17 @@ func run() error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	client := datadis.New(datadis.DefaultBaseURL, cfg.Username, cfg.Password, log)
 
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpHandler(client))
-	srv := &http.Server{Addr: cfg.Addr, Handler: mux}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcpHandler(client))
+	srv := &http.Server{
+		Addr:    cfg.Addr,
+		Handler: mux,
+		// Request contexts end with the signal, so open SSE streams close
+		// instead of holding Shutdown until its timeout.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("listening", "addr", cfg.Addr, "path", "/mcp")
@@ -53,12 +59,12 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // a second signal now kills the process
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
 	if errors.Is(err, context.DeadlineExceeded) {
-		// Open SSE streams never go idle: cut them.
 		return srv.Close()
 	}
 	return err
