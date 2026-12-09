@@ -38,7 +38,10 @@ func (q *queryCache) get(key string) (cacheEntry, bool) {
 func (q *queryCache) put(key string, body []byte) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	now := q.now()
+	// Round(0) drops the monotonic reading, so ages are measured on the wall
+	// clock: Linux's monotonic clock stops while the machine sleeps, and a
+	// suspend would otherwise stretch the 24 hours.
+	now := q.now().Round(0)
 	for k, e := range q.entries {
 		if now.Sub(e.fetched) >= cacheTTL {
 			delete(q.entries, k)
