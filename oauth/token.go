@@ -75,7 +75,7 @@ func (s *Server) exchangeCode(now time.Time, f url.Values) (*tokenResponse, *tok
 	case !pkceMatches(f.Get("code_verifier"), c.Challenge):
 		return nil, &tokenError{"invalid_grant", "code_verifier does not match code_challenge"}
 	}
-	return s.issue(now, &family{resource: c.Resource}), nil
+	return s.issue(now, &family{}), nil
 }
 
 // rotate swaps a refresh token for new tokens. Reusing a swapped one revokes

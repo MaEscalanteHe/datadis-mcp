@@ -40,7 +40,6 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		ClientID:    q.Get("client_id"),
 		RedirectURI: q.Get("redirect_uri"),
 		Challenge:   q.Get("code_challenge"),
-		Resource:    q.Get("resource"),
 	}
 	doc, err := s.clientDoc(r.Context(), g.ClientID)
 	if err != nil {
@@ -59,7 +58,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	case g.Challenge == "" || q.Get("code_challenge_method") != "S256":
 		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"invalid_request"}, "error_description": {"PKCE with S256 is required"}})
 		return
-	case g.Resource != s.resource:
+	case q.Get("resource") != s.resource:
 		redirect(w, r, g.RedirectURI, state, url.Values{"error": {"invalid_target"}, "error_description": {"resource must be " + s.resource}})
 		return
 	}

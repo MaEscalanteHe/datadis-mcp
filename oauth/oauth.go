@@ -58,7 +58,6 @@ type grant struct {
 	ClientID    string `json:"client_id"`
 	RedirectURI string `json:"redirect_uri"`
 	Challenge   string `json:"code_challenge"`
-	Resource    string `json:"resource"`
 }
 
 // pendingAuth is a checked authorization request waiting for the owner's
@@ -78,8 +77,7 @@ type authCode struct {
 // family groups the tokens of one sign-in, so reusing a rotated refresh token
 // revokes all of them.
 type family struct {
-	resource string
-	revoked  bool
+	revoked bool
 }
 
 type accessToken struct {
@@ -141,12 +139,12 @@ func (s *Server) serveMetadata(w http.ResponseWriter, _ *http.Request) {
 }
 
 // Verify is an auth.TokenVerifier that accepts the live access tokens this
-// server issued for its resource.
+// server issued. All of them are for its only resource.
 func (s *Server) Verify(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.access[token]
-	if !ok || t.fam.revoked || !s.now().Before(t.expires) || t.fam.resource != s.resource {
+	if !ok || t.fam.revoked || !s.now().Before(t.expires) {
 		return nil, auth.ErrInvalidToken
 	}
 	return &auth.TokenInfo{Expiration: t.expires}, nil
