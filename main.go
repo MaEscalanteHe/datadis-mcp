@@ -24,10 +24,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-const (
-	serverName    = "datadis-mcp"
-	serverVersion = "0.1.0"
-)
+const serverName = "datadis-mcp"
+
+var serverVersion = "dev" // the Dockerfile sets it from the release tag with -ldflags -X
 
 func main() {
 	if err := run(); err != nil {

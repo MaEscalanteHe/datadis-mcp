@@ -95,6 +95,12 @@ docker run -p 8080:8080 --env-file datadis-mcp.env datadis-mcp
 
 `datadis-mcp.env` holds the variables of the configuration table. The image sets `MCP_ADDR=0.0.0.0:8080`, so it only starts with OAuth configured. The binary is static, and runs the same outside a container, for example in an LXC.
 
+Each `vX.Y.Z` tag publishes the image for linux/amd64 and linux/arm64 to `ghcr.io/maescalantehe/datadis-mcp`, tagged `X.Y.Z`, `X.Y` and `latest`:
+
+```sh
+docker run -p 8080:8080 --env-file datadis-mcp.env ghcr.io/maescalantehe/datadis-mcp:latest
+```
+
 ## Development
 
 ```sh
