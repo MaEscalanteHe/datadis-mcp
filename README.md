@@ -6,7 +6,7 @@ Most tools are passthroughs: they take the same parameters as the Datadis endpoi
 
 ## Requirements
 
-- Go 1.27.5 or later.
+- Go 1.27.5 or later, to build from source.
 - A Datadis account. The server logs in with the same NIF and password as the website, and a personal account is enough: the API does not need the partner role.
 
 ## Tools
@@ -50,7 +50,7 @@ The server keeps every successful answer in memory for 24 hours and serves a rep
 
 Setting both `MCP_PUBLIC_URL` and `MCP_OWNER_PASSWORD` turns OAuth on; setting only one is an error.
 
-Logs record the method, path, status and duration of each Datadis request, and the method, path, `Host`, status and duration of each request the server answers. They never include query strings (NIFs, CUPS, authorization codes), passwords or tokens.
+Logs record the method, path, status and duration of each Datadis request, and the method, path, `Host`, status and duration of each request the server answers. With OAuth, they also record the URL of each Client ID Metadata Document the server fetches. They never include query strings (NIFs, CUPS, authorization codes), passwords or tokens.
 
 ## Running
 
@@ -88,6 +88,14 @@ claude mcp add --transport http datadis https://mcp.example.com/mcp
 
 ### Container image
 
+Each release publishes the image for linux/amd64 and linux/arm64 to `ghcr.io/maescalantehe/datadis-mcp`, tagged `X.Y.Z`, `X.Y` and `latest`:
+
+```sh
+docker run -p 8080:8080 --env-file datadis-mcp.env ghcr.io/maescalantehe/datadis-mcp:latest
+```
+
+To build the image from source instead:
+
 ```sh
 docker build -t datadis-mcp .
 docker run -p 8080:8080 --env-file datadis-mcp.env datadis-mcp
@@ -95,21 +103,24 @@ docker run -p 8080:8080 --env-file datadis-mcp.env datadis-mcp
 
 `datadis-mcp.env` holds the variables of the configuration table. The image sets `MCP_ADDR=0.0.0.0:8080`, so it only starts with OAuth configured. The binary is static, and runs the same outside a container, for example in an LXC.
 
-Each `vX.Y.Z` tag publishes the image for linux/amd64 and linux/arm64 to `ghcr.io/maescalantehe/datadis-mcp`, tagged `X.Y.Z`, `X.Y` and `latest`:
-
-```sh
-docker run -p 8080:8080 --env-file datadis-mcp.env ghcr.io/maescalantehe/datadis-mcp:latest
-```
-
 ## Development
 
 ```sh
 gofmt -l .
 go vet ./...
 go test -race ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-The tests run against a fake Datadis and need no credentials.
+The tests run against a fake Datadis and need no credentials. CI runs the same commands and builds the image for both platforms on every pull request and push to `main`, and again every Monday to catch newly published vulnerabilities.
+
+A GitHub release with a `vX.Y.Z` tag on `main` publishes the image, with the tag as the server version:
+
+```sh
+gh release create vX.Y.Z --target main --generate-notes
+```
+
+Binaries built any other way report version `dev`.
 
 ## License
 
